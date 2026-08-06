@@ -491,6 +491,11 @@ export default function FinanceiroJeanNovaes() {
   }, [custosDoMes]);
 
   const stats = useMemo(() => {
+    const fechado = trabalhosDoMes.reduce(
+      (sum, trabalho) => sum + Number(trabalho.valor_cobrado || 0),
+      0,
+    );
+
     const entrou = trabalhosDoMes
       .filter((trabalho) => Boolean(trabalho.recebido))
       .reduce((sum, trabalho) => sum + Number(trabalho.valor_cobrado || 0), 0);
@@ -524,6 +529,7 @@ export default function FinanceiroJeanNovaes() {
     const saiu = custosLancados + freelasPagosNovos + freelasPagosAntigos;
 
     return {
+      fechado,
       entrou,
       saiu,
       sobrou: entrou - saiu,
@@ -998,72 +1004,63 @@ export default function FinanceiroJeanNovaes() {
               <ResumoCards stats={stats} />
 
               <section className="grid grid-cols-3 gap-3">
-                <div className="space-y-3">
-                  <button
-                    onClick={abrirNovoTrabalho}
-                    className="w-full min-h-24 bg-gradient-to-br from-cyan-700 to-teal-700 text-white rounded-2xl p-3 md:p-5 font-semibold shadow-lg shadow-cyan-950/30 active:scale-[0.98] transition flex flex-col items-center justify-center gap-1"
-                  >
-                    <span className="text-2xl">＋</span>
-                    <span className="text-xs md:text-base">Trabalho</span>
-                  </button>
-                  {novoTrabalhoAberto && (
-                    <div className="col-span-3">
-                      <TrabalhoFormBox
-                        title="Novo Trabalho"
-                        value={trabalhoForm}
-                        setValue={setTrabalhoForm}
-                        onSave={criarTrabalho}
-                        saving={saving}
-                        permitirCustosLivres
-                        saveLabel="Salvar + Agenda"
-                      />
-                    </div>
-                  )}
-                </div>
+                <button
+                  onClick={abrirNovoTrabalho}
+                  className="w-full min-h-24 bg-gradient-to-br from-cyan-700 to-teal-700 text-white rounded-2xl p-3 md:p-5 font-semibold shadow-lg shadow-cyan-950/30 active:scale-[0.98] transition flex flex-col items-center justify-center gap-1"
+                >
+                  <span className="text-2xl">＋</span>
+                  <span className="text-xs md:text-base">Trabalho</span>
+                </button>
 
-                <div className="space-y-3">
-                  <button
-                    onClick={abrirNovoCusto}
-                    className="w-full min-h-24 bg-[#0d1820] border border-cyan-800/45 text-white rounded-2xl p-3 md:p-5 font-semibold active:scale-[0.98] transition flex flex-col items-center justify-center gap-1"
-                  >
-                    <span className="text-2xl">−</span>
-                    <span className="text-xs md:text-base">Despesa</span>
-                  </button>
-                  {novoCustoAberto && (
-                    <div className="col-span-3">
-                      <CustoFormBox
-                        title="Nova Despesa"
-                        value={custoForm}
-                        setValue={setCustoForm}
-                        onSave={criarCusto}
-                        saving={saving}
-                      />
-                    </div>
-                  )}
-                </div>
+                <button
+                  onClick={abrirNovoCusto}
+                  className="w-full min-h-24 bg-[#0d1820] border border-cyan-800/45 text-white rounded-2xl p-3 md:p-5 font-semibold active:scale-[0.98] transition flex flex-col items-center justify-center gap-1"
+                >
+                  <span className="text-2xl">−</span>
+                  <span className="text-xs md:text-base">Despesa</span>
+                </button>
 
-                <div className="space-y-3">
-                  <button
-                    onClick={abrirNovaFatura}
-                    className="w-full min-h-24 bg-[#0d1820] border border-cyan-800/45 text-white rounded-2xl p-3 md:p-5 font-semibold active:scale-[0.98] transition flex flex-col items-center justify-center gap-1"
-                  >
-                    <span className="text-2xl">▰</span>
-                    <span className="text-xs md:text-base">Fatura</span>
-                  </button>
-                  {novaFaturaAberta && (
-                    <div className="col-span-3">
-                      <CustoFormBox
-                        title="Nova Fatura"
-                        value={custoForm}
-                        setValue={setCustoForm}
-                        onSave={criarCusto}
-                        saving={saving}
-                        contexto="fatura"
-                      />
-                    </div>
-                  )}
-                </div>
+                <button
+                  onClick={abrirNovaFatura}
+                  className="w-full min-h-24 bg-[#0d1820] border border-cyan-800/45 text-white rounded-2xl p-3 md:p-5 font-semibold active:scale-[0.98] transition flex flex-col items-center justify-center gap-1"
+                >
+                  <span className="text-2xl">▰</span>
+                  <span className="text-xs md:text-base">Fatura</span>
+                </button>
               </section>
+
+              {novoTrabalhoAberto && (
+                <TrabalhoFormBox
+                  title="Novo Trabalho"
+                  value={trabalhoForm}
+                  setValue={setTrabalhoForm}
+                  onSave={criarTrabalho}
+                  saving={saving}
+                  permitirCustosLivres
+                  saveLabel="Salvar + Agenda"
+                />
+              )}
+
+              {novoCustoAberto && (
+                <CustoFormBox
+                  title="Nova Despesa"
+                  value={custoForm}
+                  setValue={setCustoForm}
+                  onSave={criarCusto}
+                  saving={saving}
+                />
+              )}
+
+              {novaFaturaAberta && (
+                <CustoFormBox
+                  title="Nova Fatura"
+                  value={custoForm}
+                  setValue={setCustoForm}
+                  onSave={criarCusto}
+                  saving={saving}
+                  contexto="fatura"
+                />
+              )}
 
               <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <TrabalhosBox
@@ -1284,6 +1281,7 @@ function ResumoCards({
   stats,
 }: {
   stats: {
+    fechado: number;
     entrou: number;
     saiu: number;
     sobrou: number;
@@ -1291,7 +1289,10 @@ function ResumoCards({
   };
 }) {
   return (
-    <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+    <section className="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4">
+      <div className="col-span-2 lg:col-span-1">
+        <InfoCard label="Trabalhos fechados" value={money(stats.fechado)} icon="◆" />
+      </div>
       <InfoCard label="Entrou" value={money(stats.entrou)} icon="↑" />
       <InfoCard label="Saiu" value={money(stats.saiu)} icon="↓" />
       <InfoCard label="Sobrou" value={money(stats.sobrou)} icon="=" destaque />
@@ -1666,7 +1667,7 @@ function TrabalhoFormBox({
     totalCustosRascunho;
 
   return (
-    <div className="bg-[#0d1820]/90 border border-cyan-800/40 rounded-3xl p-5 shadow-xl shadow-cyan-950/20 space-y-5">
+    <div className="w-full min-w-0 bg-[#0d1820]/90 border border-cyan-800/40 rounded-3xl p-4 md:p-5 shadow-xl shadow-cyan-950/20 space-y-5">
       <h3 className="text-xl font-bold">{title}</h3>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1706,7 +1707,7 @@ function TrabalhoFormBox({
           onChange={(event) =>
             setValue({ ...value, cliente: event.target.value })
           }
-          className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+          className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
         />
 
         <input
@@ -1715,7 +1716,7 @@ function TrabalhoFormBox({
           onChange={(event) =>
             setValue({ ...value, tipo_trabalho: event.target.value })
           }
-          className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+          className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
         />
       </div>
 
@@ -1747,8 +1748,8 @@ function TrabalhoFormBox({
         </button>
       </div>
 
-      <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-5 space-y-4">
-        <div className="flex items-center justify-between gap-4">
+      <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 md:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h4 className="font-semibold">Freelas</h4>
             <p className="text-cyan-100/55 text-sm mt-1">
@@ -1759,7 +1760,7 @@ function TrabalhoFormBox({
           <button
             type="button"
             onClick={adicionarFreelaRascunho}
-            className="bg-white text-black rounded-2xl px-4 py-3 font-semibold shrink-0"
+            className="w-full sm:w-auto bg-white text-black rounded-2xl px-4 py-3 font-semibold shrink-0"
           >
             + Adicionar freela
           </button>
@@ -1788,7 +1789,7 @@ function TrabalhoFormBox({
                       event.target.value,
                     )
                   }
-                  className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+                  className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
                 />
 
                 <input
@@ -1802,11 +1803,11 @@ function TrabalhoFormBox({
                       event.target.value,
                     )
                   }
-                  className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+                  className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
                 />
               </div>
 
-              <div className="grid grid-cols-[1fr_auto] gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3">
                 <button
                   type="button"
                   onClick={() =>
@@ -1844,8 +1845,8 @@ function TrabalhoFormBox({
       </div>
 
       {permitirCustosLivres && (
-        <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between gap-4">
+        <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 md:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
               <h4 className="font-semibold">Custos do trabalho</h4>
               <p className="text-cyan-100/55 text-sm mt-1">
@@ -1856,7 +1857,7 @@ function TrabalhoFormBox({
             <button
               type="button"
               onClick={adicionarCustoRascunho}
-              className="bg-white text-black rounded-2xl px-4 py-3 font-semibold shrink-0"
+              className="w-full sm:w-auto bg-white text-black rounded-2xl px-4 py-3 font-semibold shrink-0"
             >
               + Custo
             </button>
@@ -1885,7 +1886,7 @@ function TrabalhoFormBox({
                         event.target.value,
                       )
                     }
-                    className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+                    className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
                   />
 
                   <input
@@ -1899,7 +1900,7 @@ function TrabalhoFormBox({
                         event.target.value,
                       )
                     }
-                    className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+                    className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
                   />
 
                   <button
@@ -1956,13 +1957,13 @@ function TrabalhoFormBox({
         className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full min-h-[100px]"
       />
 
-      <div className="flex gap-3">
+      <div className="flex flex-col sm:flex-row gap-3">
         {onDelete && (
           <button
             type="button"
             onClick={onDelete}
             disabled={saving}
-            className="w-1/3 bg-red-500/15 text-red-300 border border-red-500/20 rounded-2xl p-4 font-semibold disabled:opacity-50"
+            className="w-full sm:w-1/3 bg-red-500/15 text-red-300 border border-red-500/20 rounded-2xl p-4 font-semibold disabled:opacity-50"
           >
             Apagar
           </button>
@@ -2223,13 +2224,13 @@ function CustoFormBox({
         className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full min-h-[90px]"
       />
 
-      <div className="flex gap-3">
+      <div className="flex flex-col sm:flex-row gap-3">
         {onDelete && (
           <button
             type="button"
             onClick={onDelete}
             disabled={saving}
-            className="w-1/3 bg-red-500/15 text-red-300 border border-red-500/20 rounded-2xl p-4 font-semibold disabled:opacity-50"
+            className="w-full sm:w-1/3 bg-red-500/15 text-red-300 border border-red-500/20 rounded-2xl p-4 font-semibold disabled:opacity-50"
           >
             Apagar
           </button>
