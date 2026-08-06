@@ -394,7 +394,7 @@ async function apiDelete(table: string, id: string) {
 
 export default function FinanceiroJeanNovaes() {
   const [activeTab, setActiveTab] = useState<
-    "Dashboard" | "Trabalhos" | "Despesas" | "Cartão"
+    "Dashboard" | "Trabalhos" | "Cartão"
   >("Dashboard");
   const [month, setMonthState] = useState(initialMonthKey());
   const savingRef = useRef(false);
@@ -934,22 +934,16 @@ export default function FinanceiroJeanNovaes() {
     });
   }
 
-  const navItems: Array<typeof activeTab> = [
-    "Dashboard",
-    "Trabalhos",
-    "Despesas",
-    "Cartão",
-  ];
+  const navItems: Array<typeof activeTab> = ["Dashboard", "Trabalhos", "Cartão"];
   const navIcons: Record<typeof activeTab, string> = {
     Dashboard: "⌂",
     Trabalhos: "▣",
-    Despesas: "−",
     Cartão: "▰",
   };
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,#123b4a_0%,#071016_38%,#030507_100%)] text-white pb-28 md:pb-8 md:flex">
-      <aside className="hidden md:flex w-72 border-r border-cyan-800/40 p-6 flex-col gap-3 sticky top-0 h-screen bg-[#081117]/95">
+    <main className="min-h-screen bg-[#070b0f] text-white pb-28 md:pb-8 md:flex selection:bg-cyan-300 selection:text-slate-950">
+      <aside className="hidden md:flex w-72 border-r border-white/8 p-6 flex-col gap-3 sticky top-0 h-screen bg-[#0b1015]">
         <div className="mb-6">
           <p className="text-cyan-100/50 text-xs uppercase tracking-[0.2em]">
             Jean Novaes
@@ -964,7 +958,7 @@ export default function FinanceiroJeanNovaes() {
             className={`rounded-2xl px-4 py-3.5 text-left flex items-center gap-3 transition ${
               activeTab === item
                 ? "bg-white text-black font-semibold shadow-lg"
-                : "text-cyan-50/70 hover:bg-cyan-950/35"
+                : "text-cyan-50/70 hover:bg-white/[0.04]"
             }`}
           >
             <span className="w-7 text-center text-lg">{navIcons[item]}</span>
@@ -973,9 +967,9 @@ export default function FinanceiroJeanNovaes() {
         ))}
       </aside>
 
-      <div className="flex-1 p-4 md:p-8">
-        <div className="max-w-6xl mx-auto space-y-6">
-          <header className="flex items-end justify-between gap-4">
+      <div className="flex-1 p-4 md:p-10">
+        <div className="max-w-6xl mx-auto space-y-7">
+          <header className="flex items-end justify-between gap-4 pt-1">
             <div>
               <p className="text-cyan-100/50 text-xs uppercase tracking-[0.2em] md:hidden">
                 Jean Novaes Audiovisual
@@ -997,16 +991,16 @@ export default function FinanceiroJeanNovaes() {
 
           {activeTab === "Dashboard" && (
             <>
-              <div className="bg-[#0d1820]/75 border border-cyan-900/35 rounded-2xl px-4 py-3">
+              <div className="bg-white/[0.035] border border-white/8 rounded-2xl px-4 py-3 backdrop-blur">
                 <MonthHeader title="Resumo" month={month} setMonth={setMonth} />
               </div>
 
               <ResumoCards stats={stats} />
 
-              <section className="grid grid-cols-3 gap-3">
+              <section className="grid grid-cols-3 gap-3 md:gap-4">
                 <button
                   onClick={abrirNovoTrabalho}
-                  className="w-full min-h-24 bg-gradient-to-br from-cyan-700 to-teal-700 text-white rounded-2xl p-3 md:p-5 font-semibold shadow-lg shadow-cyan-950/30 active:scale-[0.98] transition flex flex-col items-center justify-center gap-1"
+                  className="group w-full min-h-24 bg-white text-slate-950 rounded-3xl p-3 md:p-5 font-semibold shadow-xl shadow-black/20 active:scale-[0.98] transition flex flex-col items-center justify-center gap-1 hover:-translate-y-0.5"
                 >
                   <span className="text-2xl">＋</span>
                   <span className="text-xs md:text-base">Trabalho</span>
@@ -1014,7 +1008,7 @@ export default function FinanceiroJeanNovaes() {
 
                 <button
                   onClick={abrirNovoCusto}
-                  className="w-full min-h-24 bg-[#0d1820] border border-cyan-800/45 text-white rounded-2xl p-3 md:p-5 font-semibold active:scale-[0.98] transition flex flex-col items-center justify-center gap-1"
+                  className="group w-full min-h-24 bg-[#111820] border border-white/10 text-white rounded-3xl p-3 md:p-5 font-semibold active:scale-[0.98] transition flex flex-col items-center justify-center gap-1 hover:bg-[#16212b] hover:-translate-y-0.5"
                 >
                   <span className="text-2xl">−</span>
                   <span className="text-xs md:text-base">Despesa</span>
@@ -1022,7 +1016,7 @@ export default function FinanceiroJeanNovaes() {
 
                 <button
                   onClick={abrirNovaFatura}
-                  className="w-full min-h-24 bg-[#0d1820] border border-cyan-800/45 text-white rounded-2xl p-3 md:p-5 font-semibold active:scale-[0.98] transition flex flex-col items-center justify-center gap-1"
+                  className="group w-full min-h-24 bg-[#111820] border border-white/10 text-white rounded-3xl p-3 md:p-5 font-semibold active:scale-[0.98] transition flex flex-col items-center justify-center gap-1 hover:bg-[#16212b] hover:-translate-y-0.5"
                 >
                   <span className="text-2xl">▰</span>
                   <span className="text-xs md:text-base">Fatura</span>
@@ -1081,7 +1075,7 @@ export default function FinanceiroJeanNovaes() {
           )}
 
           {activeTab === "Trabalhos" && (
-            <section className="bg-[#0d1820]/90 rounded-3xl p-6 border border-cyan-800/40 shadow-xl shadow-cyan-950/20 space-y-5">
+            <section className="bg-[#0e151c] rounded-[28px] p-5 md:p-6 border border-white/8 shadow-2xl shadow-black/20 space-y-5">
               <MonthHeader
                 title="Trabalhos"
                 month={month}
@@ -1097,49 +1091,8 @@ export default function FinanceiroJeanNovaes() {
             </section>
           )}
 
-          {activeTab === "Despesas" && (
-            <section className="bg-[#0d1820]/90 rounded-3xl p-6 border border-cyan-800/40 shadow-xl shadow-cyan-950/20 space-y-5">
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                <MonthHeader
-                  title="Despesas"
-                  month={month}
-                  setMonth={setMonth}
-                  count={money(
-                    despesasDoMes.reduce(
-                      (sum, custo) => sum + Number(custo.valor || 0),
-                      0,
-                    ),
-                  )}
-                />
-                <button
-                  onClick={abrirNovoCusto}
-                  className="bg-gradient-to-r from-cyan-700 to-teal-600 text-white rounded-2xl px-5 py-3 font-semibold"
-                >
-                  + Nova Despesa
-                </button>
-              </div>
-              {novoCustoAberto && (
-                <CustoFormBox
-                  title="Nova Despesa"
-                  value={custoForm}
-                  setValue={setCustoForm}
-                  onSave={criarCusto}
-                  saving={saving}
-                />
-              )}
-              <ListaCustos
-                custos={despesasDoMes}
-                onEdit={abrirEdicaoCusto}
-                total={despesasDoMes.reduce(
-                  (sum, custo) => sum + Number(custo.valor || 0),
-                  0,
-                )}
-              />
-            </section>
-          )}
-
           {activeTab === "Cartão" && (
-            <section className="bg-[#0d1820]/90 rounded-3xl p-6 border border-cyan-800/40 shadow-xl shadow-cyan-950/20 space-y-5">
+            <section className="bg-[#0e151c] rounded-[28px] p-5 md:p-6 border border-white/8 shadow-2xl shadow-black/20 space-y-5">
               <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <MonthHeader
                   title="Cartão"
@@ -1257,15 +1210,15 @@ export default function FinanceiroJeanNovaes() {
         </div>
       </div>
 
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#061016]/95 backdrop-blur border-t border-cyan-900/40 px-3 py-2 flex items-center justify-around">
+      <nav className="md:hidden fixed bottom-3 left-3 right-3 z-40 bg-[#10171e]/95 backdrop-blur-xl border border-white/10 rounded-2xl px-3 py-2 flex items-center justify-around shadow-2xl shadow-black/40">
         {navItems.map((item) => (
           <button
             key={item}
             onClick={() => setActiveTab(item)}
             className={`min-w-16 rounded-xl py-2 flex flex-col items-center gap-1 transition ${
               activeTab === item
-                ? "bg-cyan-950/60 text-white"
-                : "text-cyan-100/45"
+                ? "bg-white text-slate-950"
+                : "text-white/45"
             }`}
           >
             <span className="text-lg leading-none">{navIcons[item]}</span>
@@ -1284,23 +1237,18 @@ function ResumoCards({
     fechado: number;
     entrou: number;
     saiu: number;
-    sobrou: number;
-    quantidadeTrabalhos: number;
   };
 }) {
   return (
-    <section className="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4">
-      <div className="col-span-2 lg:col-span-1">
-        <InfoCard label="Trabalhos fechados" value={money(stats.fechado)} icon="◆" />
-      </div>
-      <InfoCard label="Entrou" value={money(stats.entrou)} icon="↑" />
-      <InfoCard label="Saiu" value={money(stats.saiu)} icon="↓" />
-      <InfoCard label="Sobrou" value={money(stats.sobrou)} icon="=" destaque />
+    <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
       <InfoCard
-        label="Trabalhos"
-        value={String(stats.quantidadeTrabalhos)}
-        icon="▣"
+        label="Trabalhos fechados"
+        value={money(stats.fechado)}
+        icon="◆"
+        variante="principal"
       />
+      <InfoCard label="Entrou" value={money(stats.entrou)} icon="↑" variante="positivo" />
+      <InfoCard label="Saiu" value={money(stats.saiu)} icon="↓" variante="negativo" />
     </section>
   );
 }
@@ -1309,28 +1257,34 @@ function InfoCard({
   label,
   value,
   icon,
-  destaque = false,
+  variante = "neutro",
 }: {
   label: string;
   value: string;
   icon?: string;
-  destaque?: boolean;
+  variante?: "principal" | "positivo" | "negativo" | "neutro";
 }) {
+  const estilos = {
+    principal: "bg-gradient-to-br from-slate-50 to-cyan-100 text-slate-950 border-white/80 shadow-cyan-950/20",
+    positivo: "bg-gradient-to-br from-emerald-950/85 to-[#0b1d1b] border-emerald-700/35 text-white",
+    negativo: "bg-gradient-to-br from-rose-950/75 to-[#1a1014] border-rose-800/35 text-white",
+    neutro: "bg-[#101820]/95 border-white/10 text-white",
+  };
+
   return (
-    <div
-      className={`relative overflow-hidden rounded-2xl md:rounded-3xl p-4 md:p-6 border shadow-xl shadow-cyan-950/15 ${
-        destaque
-          ? "bg-gradient-to-br from-cyan-800/55 to-teal-900/45 border-cyan-600/40"
-          : "bg-[#0d1820]/90 border-cyan-900/35"
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-cyan-100/60 text-xs md:text-sm">{label}</p>
-        {icon && <span className="text-cyan-300/65 text-sm">{icon}</span>}
+    <div className={`relative overflow-hidden rounded-[28px] p-5 md:p-7 border shadow-2xl ${estilos[variante]}`}>
+      <div className="absolute -right-8 -top-8 h-28 w-28 rounded-full bg-white/5 blur-2xl" />
+      <div className="relative flex items-center justify-between gap-3">
+        <p className={`text-xs md:text-sm font-medium tracking-wide ${variante === "principal" ? "text-slate-600" : "text-white/55"}`}>
+          {label}
+        </p>
+        {icon && (
+          <span className={`grid h-9 w-9 place-items-center rounded-full text-sm ${variante === "principal" ? "bg-slate-950 text-white" : "bg-white/10 text-white/80"}`}>
+            {icon}
+          </span>
+        )}
       </div>
-      <h2 className="text-xl md:text-3xl font-bold mt-2 break-words">
-        {value}
-      </h2>
+      <h2 className="relative text-2xl md:text-4xl font-semibold tracking-tight mt-5 break-words">{value}</h2>
     </div>
   );
 }
@@ -1393,7 +1347,7 @@ function TrabalhosBox({
   onEdit: (trabalho: Trabalho) => void;
 }) {
   return (
-    <div className="bg-[#0d1820]/90 rounded-3xl p-6 border border-cyan-800/40 shadow-xl shadow-cyan-950/20 space-y-5">
+    <div className="bg-[#0e151c] rounded-[28px] p-5 md:p-6 border border-white/8 shadow-2xl shadow-black/20 space-y-5">
       <MonthHeader
         title="Trabalhos"
         month={month}
@@ -1434,7 +1388,7 @@ function CustosBox({
     : custosOrdenados.slice(0, 5);
 
   return (
-    <div className="bg-[#0d1820]/90 rounded-3xl p-6 border border-cyan-800/40 shadow-xl shadow-cyan-950/20 space-y-5">
+    <div className="bg-[#0e151c] rounded-[28px] p-5 md:p-6 border border-white/8 shadow-2xl shadow-black/20 space-y-5">
       <div className="flex items-center justify-between">
         <h3 className="text-xl font-bold">{title}</h3>
         <p className="text-cyan-100/55 text-sm">{custos.length} registros</p>
@@ -1446,7 +1400,7 @@ function CustosBox({
         <button
           type="button"
           onClick={() => setMostrarTodosCustos((value) => !value)}
-          className="w-full bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 text-cyan-100 font-semibold hover:bg-cyan-950/35 transition"
+          className="w-full bg-[#090f14] border border-white/8 rounded-2xl p-4 text-cyan-100 font-semibold hover:bg-white/[0.04] transition"
         >
           {mostrarTodosCustos
             ? "Ocultar custos"
@@ -1468,24 +1422,24 @@ function ListaTrabalhos({
 }) {
   if (!trabalhos.length) {
     return (
-      <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-6 text-cyan-100/55">
+      <div className="bg-[#090f14] border border-white/8 rounded-2xl p-6 text-cyan-100/55">
         Nenhum trabalho neste mês.
       </div>
     );
   }
 
   return (
-    <div className="divide-y divide-zinc-800 border border-cyan-900/40 rounded-2xl overflow-hidden">
+    <div className="divide-y divide-zinc-800 border border-white/8 rounded-2xl overflow-hidden">
       {trabalhos.map((item) => (
         <button
           key={item.id}
           onClick={() => onEdit(item)}
-          className={`w-full flex items-center justify-between gap-4 p-4 text-left hover:bg-cyan-950/35 ${
+          className={`w-full flex items-center justify-between gap-4 p-4 text-left hover:bg-white/[0.04] ${
             trabalhoFinalizado(item) ? "opacity-50" : "opacity-100"
           }`}
         >
           <div className="flex items-center gap-4 min-w-0 flex-1">
-            <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-xl px-3 py-2 text-sm font-semibold shrink-0">
+            <div className="bg-[#090f14] border border-white/8 rounded-xl px-3 py-2 text-sm font-semibold shrink-0">
               {shortDateRange(item.data, item.data_fim)}
             </div>
 
@@ -1529,7 +1483,7 @@ function ListaCustos({
 }) {
   if (!custos.length) {
     return (
-      <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-6 text-cyan-100/55">
+      <div className="bg-[#090f14] border border-white/8 rounded-2xl p-6 text-cyan-100/55">
         Nenhum custo neste mês.
       </div>
     );
@@ -1537,12 +1491,12 @@ function ListaCustos({
 
   return (
     <>
-      <div className="divide-y divide-zinc-800 border border-cyan-900/40 rounded-2xl overflow-hidden">
+      <div className="divide-y divide-zinc-800 border border-white/8 rounded-2xl overflow-hidden">
         {custos.map((custo) => (
           <button
             key={custo.id}
             onClick={() => onEdit(custo)}
-            className="w-full flex items-center justify-between gap-4 p-4 bg-[#061016] text-left hover:bg-cyan-950/35"
+            className="w-full flex items-center justify-between gap-4 p-4 bg-[#061016] text-left hover:bg-white/[0.04]"
           >
             <div>
               <h4 className="font-semibold">{custo.nome || "Custo"}</h4>
@@ -1560,7 +1514,7 @@ function ListaCustos({
       </div>
 
       {typeof total === "number" && (
-        <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-5 flex items-center justify-between">
+        <div className="bg-[#090f14] border border-white/8 rounded-2xl p-5 flex items-center justify-between">
           <p className="text-cyan-100/55 text-sm">Total do mês</p>
           <p className="font-bold text-2xl">{money(total)}</p>
         </div>
@@ -1681,7 +1635,7 @@ function TrabalhoFormBox({
             onChange={(event) =>
               setValue({ ...value, data: event.target.value })
             }
-            className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full"
+            className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full"
           />
         </div>
 
@@ -1695,7 +1649,7 @@ function TrabalhoFormBox({
             onChange={(event) =>
               setValue({ ...value, data_fim: event.target.value })
             }
-            className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full"
+            className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full"
           />
         </div>
       </div>
@@ -1707,7 +1661,7 @@ function TrabalhoFormBox({
           onChange={(event) =>
             setValue({ ...value, cliente: event.target.value })
           }
-          className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+          className="w-full min-w-0 bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none"
         />
 
         <input
@@ -1716,7 +1670,7 @@ function TrabalhoFormBox({
           onChange={(event) =>
             setValue({ ...value, tipo_trabalho: event.target.value })
           }
-          className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+          className="w-full min-w-0 bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none"
         />
       </div>
 
@@ -1727,14 +1681,14 @@ function TrabalhoFormBox({
         onChange={(event) =>
           setValue({ ...value, valor_cobrado: event.target.value })
         }
-        className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full"
+        className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full"
       />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <button
           type="button"
           onClick={() => setValue({ ...value, recebido: !value.recebido })}
-          className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 text-left"
+          className="bg-[#090f14] border border-white/8 rounded-2xl p-4 text-left"
         >
           Recebido? {value.recebido ? "Sim" : "Não"}
         </button>
@@ -1742,13 +1696,13 @@ function TrabalhoFormBox({
         <button
           type="button"
           onClick={() => setValue({ ...value, entregue: !value.entregue })}
-          className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 text-left"
+          className="bg-[#090f14] border border-white/8 rounded-2xl p-4 text-left"
         >
           Entregue? {value.entregue ? "Sim" : "Não"}
         </button>
       </div>
 
-      <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 md:p-5 space-y-4">
+      <div className="bg-[#090f14] border border-white/8 rounded-2xl p-4 md:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h4 className="font-semibold">Freelas</h4>
@@ -1767,7 +1721,7 @@ function TrabalhoFormBox({
         </div>
 
         {value.freelas_rascunho.length === 0 && (
-          <div className="bg-zinc-900 border border-cyan-900/40 rounded-2xl p-4 text-cyan-100/55 text-sm">
+          <div className="bg-[#111820] border border-white/8 rounded-2xl p-4 text-cyan-100/55 text-sm">
             Nenhum freela adicionado.
           </div>
         )}
@@ -1776,7 +1730,7 @@ function TrabalhoFormBox({
           {value.freelas_rascunho.map((freela) => (
             <div
               key={freela.id}
-              className="bg-zinc-900 border border-cyan-900/40 rounded-2xl p-4 space-y-3"
+              className="bg-[#111820] border border-white/8 rounded-2xl p-4 space-y-3"
             >
               <div className="grid grid-cols-1 md:grid-cols-[1fr_170px] gap-3">
                 <input
@@ -1789,7 +1743,7 @@ function TrabalhoFormBox({
                       event.target.value,
                     )
                   }
-                  className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+                  className="w-full min-w-0 bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none"
                 />
 
                 <input
@@ -1803,7 +1757,7 @@ function TrabalhoFormBox({
                       event.target.value,
                     )
                   }
-                  className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+                  className="w-full min-w-0 bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none"
                 />
               </div>
 
@@ -1835,7 +1789,7 @@ function TrabalhoFormBox({
         </div>
 
         {value.freelas_rascunho.length > 0 && (
-          <div className="bg-zinc-900 border border-cyan-900/40 rounded-2xl p-4">
+          <div className="bg-[#111820] border border-white/8 rounded-2xl p-4">
             <p className="text-cyan-100/55 text-sm">Total de freelas</p>
             <p className="font-bold text-xl mt-1">
               {money(totalFreelasRascunho)}
@@ -1845,7 +1799,7 @@ function TrabalhoFormBox({
       </div>
 
       {permitirCustosLivres && (
-        <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 md:p-5 space-y-4">
+        <div className="bg-[#090f14] border border-white/8 rounded-2xl p-4 md:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
               <h4 className="font-semibold">Custos do trabalho</h4>
@@ -1864,7 +1818,7 @@ function TrabalhoFormBox({
           </div>
 
           {value.custos_rascunho.length === 0 && (
-            <div className="bg-zinc-900 border border-cyan-900/40 rounded-2xl p-4 text-cyan-100/55 text-sm">
+            <div className="bg-[#111820] border border-white/8 rounded-2xl p-4 text-cyan-100/55 text-sm">
               Nenhum custo adicionado ainda.
             </div>
           )}
@@ -1873,7 +1827,7 @@ function TrabalhoFormBox({
             {value.custos_rascunho.map((custo) => (
               <div
                 key={custo.id}
-                className="bg-zinc-900 border border-cyan-900/40 rounded-2xl p-4 space-y-3"
+                className="bg-[#111820] border border-white/8 rounded-2xl p-4 space-y-3"
               >
                 <div className="grid grid-cols-1 md:grid-cols-[1fr_160px_auto] gap-3">
                   <input
@@ -1886,7 +1840,7 @@ function TrabalhoFormBox({
                         event.target.value,
                       )
                     }
-                    className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+                    className="w-full min-w-0 bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none"
                   />
 
                   <input
@@ -1900,7 +1854,7 @@ function TrabalhoFormBox({
                         event.target.value,
                       )
                     }
-                    className="w-full min-w-0 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none"
+                    className="w-full min-w-0 bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none"
                   />
 
                   <button
@@ -1922,14 +1876,14 @@ function TrabalhoFormBox({
                       event.target.value,
                     )
                   }
-                  className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full"
+                  className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full"
                 />
               </div>
             ))}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="bg-zinc-900 border border-cyan-900/40 rounded-2xl p-4">
+            <div className="bg-[#111820] border border-white/8 rounded-2xl p-4">
               <p className="text-cyan-100/55 text-sm">
                 Total de custos previstos
               </p>
@@ -1938,7 +1892,7 @@ function TrabalhoFormBox({
               </p>
             </div>
 
-            <div className="bg-zinc-900 border border-cyan-900/40 rounded-2xl p-4">
+            <div className="bg-[#111820] border border-white/8 rounded-2xl p-4">
               <p className="text-cyan-100/55 text-sm">Lucro previsto</p>
               <p className="font-bold text-xl mt-1">
                 {money(lucroPrevistoRascunho)}
@@ -1954,7 +1908,7 @@ function TrabalhoFormBox({
         onChange={(event) =>
           setValue({ ...value, observacoes: event.target.value })
         }
-        className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full min-h-[100px]"
+        className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full min-h-[100px]"
       />
 
       <div className="flex flex-col sm:flex-row gap-3">
@@ -2021,7 +1975,7 @@ function CustosDoTrabalhoBox({
   );
 
   return (
-    <div className="bg-[#0d1820]/90 border border-cyan-800/40 rounded-3xl p-5 shadow-xl shadow-cyan-950/20 space-y-4">
+    <div className="bg-[#0e151c] border border-white/8 rounded-[28px] p-5 md:p-6 shadow-2xl shadow-black/20 space-y-4">
       <div className="flex items-center justify-between gap-4">
         <div>
           <h3 className="text-xl font-bold">Custos do trabalho</h3>
@@ -2041,7 +1995,7 @@ function CustosDoTrabalhoBox({
 
       <div className="space-y-3">
         {custos.length === 0 && freelasExibidos.length === 0 && (
-          <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 text-cyan-100/55">
+          <div className="bg-[#090f14] border border-white/8 rounded-2xl p-4 text-cyan-100/55">
             Nenhum custo vinculado a este trabalho.
           </div>
         )}
@@ -2051,7 +2005,7 @@ function CustosDoTrabalhoBox({
             key={custo.id}
             type="button"
             onClick={() => onEdit(custo)}
-            className="w-full flex items-center justify-between gap-4 bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 text-left hover:bg-cyan-950/35"
+            className="w-full flex items-center justify-between gap-4 bg-[#090f14] border border-white/8 rounded-2xl p-4 text-left hover:bg-white/[0.04]"
           >
             <div className="min-w-0">
               <p className="font-medium truncate">{custo.nome || "Custo"}</p>
@@ -2084,12 +2038,12 @@ function CustosDoTrabalhoBox({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4">
+        <div className="bg-[#090f14] border border-white/8 rounded-2xl p-4">
           <p className="text-cyan-100/55 text-sm">Custos livres</p>
           <p className="text-2xl font-bold mt-1">{money(totalCustosLivres)}</p>
         </div>
 
-        <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4">
+        <div className="bg-[#090f14] border border-white/8 rounded-2xl p-4">
           <p className="text-cyan-100/55 text-sm">Custos + freela</p>
           <p className="text-2xl font-bold mt-1">
             {money(totalCustosLivres + totalFreelas)}
@@ -2128,11 +2082,11 @@ function CustoFormBox({
   ];
 
   return (
-    <div className="bg-[#0d1820]/90 border border-cyan-800/40 rounded-3xl p-5 shadow-xl shadow-cyan-950/20 space-y-4">
+    <div className="bg-[#0e151c] border border-white/8 rounded-[28px] p-5 md:p-6 shadow-2xl shadow-black/20 space-y-4">
       <h3 className="text-xl font-bold">{title}</h3>
 
       {contexto === "trabalho" && (
-        <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4">
+        <div className="bg-[#090f14] border border-white/8 rounded-2xl p-4">
           <p className="text-cyan-100/70 text-sm">
             Este custo ficará vinculado ao trabalho.
           </p>
@@ -2140,7 +2094,7 @@ function CustoFormBox({
       )}
 
       {contexto === "fatura" && (
-        <div className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4">
+        <div className="bg-[#090f14] border border-white/8 rounded-2xl p-4">
           <p className="text-cyan-100/70 text-sm">
             Cadastre apenas o valor total da fatura fechada.
           </p>
@@ -2153,7 +2107,7 @@ function CustoFormBox({
           type="date"
           value={value.data}
           onChange={(event) => setValue({ ...value, data: event.target.value })}
-          className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full"
+          className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full"
         />
       </div>
 
@@ -2167,7 +2121,7 @@ function CustoFormBox({
             onChange={(event) =>
               setValue({ ...value, categoria: event.target.value })
             }
-            className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full"
+            className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full"
           >
             {categorias.map((categoria) => (
               <option key={categoria} value={categoria}>
@@ -2184,7 +2138,7 @@ function CustoFormBox({
         }
         value={value.nome}
         onChange={(event) => setValue({ ...value, nome: event.target.value })}
-        className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full"
+        className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full"
       />
 
       <input
@@ -2192,7 +2146,7 @@ function CustoFormBox({
         inputMode="decimal"
         value={value.valor}
         onChange={(event) => setValue({ ...value, valor: event.target.value })}
-        className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full"
+        className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full"
       />
 
       {contexto === "geral" && (
@@ -2206,7 +2160,7 @@ function CustoFormBox({
                 type="button"
                 key={forma}
                 onClick={() => setValue({ ...value, forma_pagamento: forma })}
-                className={`rounded-2xl p-4 font-medium ${value.forma_pagamento === forma ? "bg-white text-black" : "bg-[#061016]/80 border border-cyan-900/40"}`}
+                className={`rounded-2xl p-4 font-medium ${value.forma_pagamento === forma ? "bg-white text-black" : "bg-[#090f14] border border-white/8"}`}
               >
                 {forma}
               </button>
@@ -2221,7 +2175,7 @@ function CustoFormBox({
         onChange={(event) =>
           setValue({ ...value, observacoes: event.target.value })
         }
-        className="bg-[#061016]/80 border border-cyan-900/40 rounded-2xl p-4 outline-none w-full min-h-[90px]"
+        className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full min-h-[90px]"
       />
 
       <div className="flex flex-col sm:flex-row gap-3">
@@ -2259,13 +2213,13 @@ function Modal({
 }) {
   return (
     <div className="fixed inset-0 bg-black/70 z-50 p-4 overflow-y-auto">
-      <div className="max-w-3xl mx-auto bg-[#061016]/80 border border-cyan-900/40 rounded-3xl p-4 md:p-6 space-y-4">
+      <div className="max-w-3xl mx-auto bg-[#090f14] border border-white/8 rounded-3xl p-4 md:p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-2xl font-bold">{title}</h2>
 
           <button
             onClick={onClose}
-            className="bg-zinc-900 border border-cyan-900/40 rounded-2xl px-4 py-2"
+            className="bg-[#111820] border border-white/8 rounded-2xl px-4 py-2"
           >
             Fechar
           </button>
