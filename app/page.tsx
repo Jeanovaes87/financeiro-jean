@@ -201,6 +201,16 @@ const moeda = new Intl.NumberFormat("pt-BR", {
   currency: "BRL",
 });
 
+const moedaCurta = new Intl.NumberFormat("pt-BR", {
+  style: "currency",
+  currency: "BRL",
+  maximumFractionDigits: 0,
+});
+
+function moneyCurto(value: number) {
+  return moedaCurta.format(Number.isFinite(value) ? value : 0);
+}
+
 function money(value: number | string | null | undefined) {
   const number = Number(String(value ?? 0).replace(",", "."));
   return moeda.format(Number.isFinite(number) ? number : 0);
@@ -553,7 +563,7 @@ async function apiDelete(table: string, id: string) {
 
 export default function FinanceiroJeanNovaes() {
   const [activeTab, setActiveTab] = useState<
-    "Dashboard" | "Trabalhos" | "Cartão"
+    "Dashboard" | "Trabalhos" | "Gráficos"
   >("Dashboard");
   const [month, setMonthState] = useState(initialMonthKey());
   const savingRef = useRef(false);
@@ -755,6 +765,25 @@ export default function FinanceiroJeanNovaes() {
       assinaturasCartao: fixosDoMes.filter(
         (fixo) => fixo.forma_pagamento === "Cartão",
       ),
+      gastosDoMes: [...custosDoMes].sort((a, b) =>
+        `${b.data}${b.created_at || ""}`.localeCompare(`${a.data}${a.created_at || ""}`),
+      ),
+      porForma: {
+        credito: fatura,
+        debito: custosDoMes
+          .filter((custo) => custo.forma_pagamento === "Débito")
+          .reduce((sum, custo) => sum + Number(custo.valor || 0), 0),
+        pix: custosDoMes
+          .filter(
+            (custo) =>
+              custo.forma_pagamento !== "Débito" &&
+              custo.forma_pagamento !== "Cartão",
+          )
+          .reduce((sum, custo) => sum + Number(custo.valor || 0), 0),
+        fixosForaCartao: fixosDoMes
+          .filter((fixo) => fixo.forma_pagamento !== "Cartão")
+          .reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0),
+      },
     };
   }, [trabalhosDoMes, custosDoMes, freelas, fixos, month]);
 
@@ -1185,16 +1214,16 @@ export default function FinanceiroJeanNovaes() {
     });
   }
 
-  const navItems: Array<typeof activeTab> = ["Dashboard", "Trabalhos", "Cartão"];
+  const navItems: Array<typeof activeTab> = ["Dashboard", "Trabalhos", "Gráficos"];
   const navLabels: Record<typeof activeTab, string> = {
     Dashboard: "Início",
     Trabalhos: "Trabalhos",
-    Cartão: "Cartão",
+    Gráficos: "Gráficos",
   };
   const navIcons: Record<typeof activeTab, string> = {
     Dashboard: "⌂",
     Trabalhos: "▣",
-    Cartão: "▰",
+    Gráficos: "◔",
   };
 
   if (logado === null) {
@@ -1266,6 +1295,8 @@ export default function FinanceiroJeanNovaes() {
               month={month}
               setMonth={setMonth}
               stats={stats}
+              trabalhosDoMes={trabalhosDoMes}
+              trabalhoFinalizado={trabalhoFinalizado}
               devedores={devedores}
               totalAReceber={totalAReceber}
               devedoresAberto={devedoresAberto}
@@ -1325,46 +1356,8 @@ export default function FinanceiroJeanNovaes() {
             </section>
           )}
 
-          {activeTab === "Cartão" && (
-            <section className="bg-[#0e151c] rounded-[28px] p-5 md:p-6 border border-white/8 shadow-2xl shadow-black/20 space-y-5">
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                <MonthHeader
-                  title="Cartão"
-                  month={month}
-                  setMonth={setMonth}
-                  count={money(
-                    faturasDoMes.reduce(
-                      (sum, custo) => sum + Number(custo.valor || 0),
-                      0,
-                    ),
-                  )}
-                />
-                <button
-                  onClick={abrirNovaFatura}
-                  className="bg-gradient-to-r from-cyan-700 to-teal-600 text-white rounded-2xl px-5 py-3 font-semibold"
-                >
-                  + Nova Fatura
-                </button>
-              </div>
-              {novaFaturaAberta && (
-                <CustoFormBox
-                  title="Nova Fatura"
-                  value={custoForm}
-                  setValue={setCustoForm}
-                  onSave={criarCusto}
-                  saving={saving}
-                  contexto="fatura"
-                />
-              )}
-              <ListaCustos
-                custos={faturasDoMes}
-                onEdit={abrirEdicaoCusto}
-                total={faturasDoMes.reduce(
-                  (sum, custo) => sum + Number(custo.valor || 0),
-                  0,
-                )}
-              />
-            </section>
+          {activeTab === "Gráficos" && (
+            <Graficos month={month} setMonth={setMonth} stats={stats} />
           )}
 
           {trabalhoEditando && (
@@ -2527,16 +2520,106 @@ function nomeDoMes(monthKey: string) {
     : `${capitalizado} ${year}`;
 }
 
+type StatsPainel = {
+  entrou: number;
+  saiu: number;
+  sobrou: number;
+  fixosDoMes: CustoFixo[];
+  totalFixos: number;
+  fatura: number;
+  categorias: { nome: string; valor: number }[];
+  comprasCartao: Custo[];
+  assinaturasCartao: CustoFixo[];
+  gastosDoMes: Custo[];
+  porForma: { credito: number; debito: number; pix: number; fixosForaCartao: number };
+};
+
+function nomeFormaPagamento(forma?: string | null) {
+  if (forma === "Cartão") return "Crédito";
+  if (forma === "Débito") return "Débito";
+  return "Pix";
+}
+
+function CabecalhoMes({
+  month,
+  setMonth,
+}: {
+  month: string;
+  setMonth: (month: string) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between">
+      <h1 className="text-3xl font-bold tracking-tight">{nomeDoMes(month)}</h1>
+      <div className="flex gap-1 bg-[#181B20] border border-[#2A2F36] rounded-full p-1">
+        <button
+          aria-label="Mês anterior"
+          onClick={() => setMonth(shiftMonth(month, -1))}
+          className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-white/5"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+        </button>
+        <button
+          aria-label="Próximo mês"
+          onClick={() => setMonth(shiftMonth(month, 1))}
+          className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-white/5"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function BlocoAbrir({
+  titulo,
+  valor,
+  detalhe,
+  corValor,
+  aberto,
+  onToggle,
+  children,
+}: {
+  titulo: string;
+  valor: string;
+  detalhe?: string;
+  corValor?: string;
+  aberto: boolean;
+  onToggle: () => void;
+  children: any;
+}) {
+  return (
+    <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px]">
+      <button
+        onClick={onToggle}
+        aria-expanded={aberto}
+        className="w-full flex items-center gap-3 p-4 text-left min-h-16"
+      >
+        <span className="flex flex-col flex-1 min-w-0">
+          <span className="font-semibold">{titulo}</span>
+          {detalhe && (
+            <span className="text-xs text-[#9AA0A8] truncate">{detalhe}</span>
+          )}
+        </span>
+        <span className={`text-lg font-bold tabular-nums ${corValor || ""}`}>{valor}</span>
+        <span className="text-[#9AA0A8] text-sm w-4 text-center">{aberto ? "▴" : "▾"}</span>
+      </button>
+      {aberto && (
+        <div className="px-4 pb-3 flex flex-col divide-y divide-[#22262C] border-t border-[#22262C]">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PainelBlocos({
   month,
   setMonth,
   stats,
+  trabalhosDoMes,
+  trabalhoFinalizado,
   devedores,
   totalAReceber,
-  devedoresAberto,
-  setDevedoresAberto,
-  fixosAberto,
-  setFixosAberto,
   onRecebi,
   onEditTrabalho,
   onEditCusto,
@@ -2544,267 +2627,268 @@ function PainelBlocos({
 }: {
   month: string;
   setMonth: (month: string) => void;
-  stats: {
-    entrou: number;
-    saiu: number;
-    sobrou: number;
-    fixosDoMes: CustoFixo[];
-    totalFixos: number;
-    fatura: number;
-    categorias: { nome: string; valor: number }[];
-    comprasCartao: Custo[];
-    assinaturasCartao: CustoFixo[];
-  };
+  stats: StatsPainel;
+  trabalhosDoMes: Trabalho[];
+  trabalhoFinalizado: (trabalho: Trabalho) => boolean;
   devedores: { trabalho: Trabalho; falta: number }[];
   totalAReceber: number;
-  devedoresAberto: boolean;
-  setDevedoresAberto: (value: boolean) => void;
-  fixosAberto: boolean;
-  setFixosAberto: (value: boolean) => void;
+  devedoresAberto?: boolean;
+  setDevedoresAberto?: (value: boolean) => void;
+  fixosAberto?: boolean;
+  setFixosAberto?: (value: boolean) => void;
   onRecebi: (trabalho: Trabalho) => void;
   onEditTrabalho: (trabalho: Trabalho) => void;
   onEditCusto: (custo: Custo) => void;
   saving: boolean;
 }) {
-  const [verTodasCartao, setVerTodasCartao] = useState(false);
-  const totalCategorias = stats.categorias.reduce((s, c) => s + c.valor, 0);
+  const [aberto, setAberto] = useState<string | null>(null);
+  const alternar = (nome: string) => setAberto(aberto === nome ? null : nome);
   const sobrouNegativo = stats.sobrou < 0;
+  const mesMinusculo = nomeDoMes(month).split(" ")[0].toLowerCase();
+  const totalTrabalhos = trabalhosDoMes.reduce(
+    (sum, trabalho) => sum + Number(trabalho.valor_cobrado || 0),
+    0,
+  );
+  const totalGastosLancados = stats.gastosDoMes.reduce(
+    (sum, custo) => sum + Number(custo.valor || 0),
+    0,
+  );
 
   return (
-    <div className="space-y-4 max-w-xl mx-auto md:max-w-3xl">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold tracking-tight">{nomeDoMes(month)}</h1>
-        <div className="flex gap-1 bg-[#181B20] border border-[#2A2F36] rounded-full p-1">
-          <button
-            aria-label="Mês anterior"
-            onClick={() => setMonth(shiftMonth(month, -1))}
-            className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-white/5"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
-          </button>
-          <button
-            aria-label="Próximo mês"
-            onClick={() => setMonth(shiftMonth(month, 1))}
-            className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-white/5"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>
-          </button>
+    <div className="space-y-3 max-w-xl mx-auto md:max-w-3xl">
+      <CabecalhoMes month={month} setMonth={setMonth} />
+
+      <div className="grid grid-cols-3 gap-2">
+        <div className="bg-[#F2F1EE] text-[#0F1114] rounded-[20px] p-3 flex flex-col gap-1 min-w-0">
+          <span className="text-xs font-medium text-[#4A4F57]">
+            {sobrouNegativo ? "Faltou" : "Sobrou"}
+          </span>
+          <span className={`text-base sm:text-xl font-bold tabular-nums truncate ${sobrouNegativo ? "text-[#B4541A]" : ""}`}>
+            {moneyCurto(Math.abs(stats.sobrou))}
+          </span>
+        </div>
+        <div className="bg-[#16242B] border border-[#23404D] rounded-[20px] p-3 flex flex-col gap-1 min-w-0">
+          <span className="text-xs text-[#9FC3D3]">Entrou</span>
+          <span className="text-base sm:text-xl font-bold tabular-nums truncate">{moneyCurto(stats.entrou)}</span>
+        </div>
+        <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[20px] p-3 flex flex-col gap-1 min-w-0">
+          <span className="text-xs text-[#D8B49A]">Gastei</span>
+          <span className="text-base sm:text-xl font-bold tabular-nums truncate">{moneyCurto(stats.saiu)}</span>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className="col-span-2 bg-[#F2F1EE] text-[#0F1114] rounded-[26px] p-6 flex flex-col gap-2">
-          <span className="text-sm font-medium text-[#4A4F57]">
-            {sobrouNegativo ? "Faltou este mês" : "Sobrou este mês"}
-          </span>
-          <span
-            className={`text-5xl font-bold tracking-tight tabular-nums ${sobrouNegativo ? "text-[#B4541A]" : ""}`}
-          >
-            {money(Math.abs(stats.sobrou))}
-          </span>
-          <span className="text-sm text-[#4A4F57] tabular-nums">
-            Entrou {money(stats.entrou)} · Gastei {money(stats.saiu)}
-          </span>
-        </div>
-
-        <div className="bg-[#16242B] border border-[#23404D] rounded-[22px] p-4 flex flex-col gap-3 min-h-28">
-          <span className="w-9 h-9 rounded-full bg-[#23404D] text-[#4FB3D9] flex items-center justify-center">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
-          </span>
-          <span className="flex flex-col">
-            <span className="text-[13px] text-[#9FC3D3]">Entrou</span>
-            <span className="text-xl font-bold tabular-nums">{money(stats.entrou)}</span>
-          </span>
-        </div>
-
-        <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[22px] p-4 flex flex-col gap-3 min-h-28">
-          <span className="w-9 h-9 rounded-full bg-[#4A3324] text-[#F2994A] flex items-center justify-center">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
-          </span>
-          <span className="flex flex-col">
-            <span className="text-[13px] text-[#D8B49A]">Gastei</span>
-            <span className="text-xl font-bold tabular-nums">{money(stats.saiu)}</span>
-          </span>
-        </div>
-
-        <div className="col-span-2 bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-3">
-          <div className="flex items-center gap-3">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9AA0A8" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18" /></svg>
-            <span className="font-semibold flex-1">Cartão em {nomeDoMes(month).split(" ")[0].toLowerCase()}</span>
-            <span className="text-xl font-bold tabular-nums">{money(stats.fatura)}</span>
-          </div>
-          <div className="flex flex-col divide-y divide-[#22262C]">
-            {(verTodasCartao ? stats.comprasCartao : stats.comprasCartao.slice(0, 5)).map((custo) => (
-              <button
-                key={custo.id}
-                onClick={() => onEditCusto(custo)}
-                className="flex items-center gap-3 py-2.5 text-left"
-              >
-                <span className="flex flex-col flex-1 min-w-0">
-                  <span className="font-medium truncate">{custo.nome}</span>
-                  <span className="text-xs text-[#9AA0A8]">
-                    {shortDate(custo.data)} · {custo.categoria || "Outros"}
-                  </span>
-                </span>
-                <span className="tabular-nums font-semibold">{money(custo.valor)}</span>
-              </button>
-            ))}
-            {stats.assinaturasCartao.length > 0 && (
-              <div className="flex items-center gap-3 py-2.5">
-                <span className="flex flex-col flex-1 min-w-0">
-                  <span className="font-medium">Assinaturas</span>
-                  <span className="text-xs text-[#9AA0A8] truncate">
-                    {stats.assinaturasCartao.map((fixo) => fixo.nome).join(", ")}
-                  </span>
-                </span>
-                <span className="tabular-nums font-semibold">
-                  {money(stats.assinaturasCartao.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0))}
-                </span>
-              </div>
-            )}
-            {stats.comprasCartao.length === 0 && stats.assinaturasCartao.length === 0 && (
-              <p className="py-2.5 text-sm text-[#9AA0A8]">Nenhuma compra no cartão neste mês.</p>
-            )}
-          </div>
-          {stats.comprasCartao.length > 5 && (
+      <BlocoAbrir
+        titulo="Quem me deve"
+        detalhe={`${devedores.length} ${devedores.length === 1 ? "cliente" : "clientes"}`}
+        valor={money(totalAReceber)}
+        corValor="text-[#4FB3D9]"
+        aberto={aberto === "devedores"}
+        onToggle={() => alternar("devedores")}
+      >
+        {devedores.map(({ trabalho, falta }) => (
+          <div key={trabalho.id} className="flex items-center gap-3 py-3">
             <button
-              onClick={() => setVerTodasCartao(!verTodasCartao)}
-              className="text-sm font-semibold text-[#4FB3D9] text-left"
+              onClick={() => onEditTrabalho(trabalho)}
+              className="flex flex-col flex-1 min-w-0 text-left"
             >
-              {verTodasCartao ? "Mostrar menos" : `Ver todas (${stats.comprasCartao.length})`}
+              <span className="font-semibold truncate">{trabalho.cliente || "Sem cliente"}</span>
+              <span className="text-xs text-[#9AA0A8]">
+                {shortDate(trabalho.data)}
+                {Number(trabalho.valor_recebido || 0) > 0
+                  ? ` · pagou ${money(trabalho.valor_recebido)} de ${money(trabalho.valor_cobrado)}`
+                  : trabalho.entregue
+                    ? " · entregue"
+                    : " · não entregue"}
+              </span>
             </button>
-          )}
-        </div>
+            <span className="font-semibold tabular-nums">{money(falta)}</span>
+            <button
+              disabled={saving}
+              onClick={() => onRecebi(trabalho)}
+              className="h-9 px-3 rounded-full border border-[#4FB3D9] text-[#4FB3D9] text-[13px] font-semibold disabled:opacity-50"
+            >
+              Recebi
+            </button>
+          </div>
+        ))}
+        {devedores.length === 0 && (
+          <p className="py-3 text-sm text-[#9AA0A8]">Ninguém te deve nada.</p>
+        )}
+      </BlocoAbrir>
 
-        <div className="col-span-2 bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-3">
+      <BlocoAbrir
+        titulo={`Trabalhos de ${mesMinusculo}`}
+        detalhe={`${trabalhosDoMes.length} ${trabalhosDoMes.length === 1 ? "trabalho" : "trabalhos"}`}
+        valor={money(totalTrabalhos)}
+        aberto={aberto === "trabalhos"}
+        onToggle={() => alternar("trabalhos")}
+      >
+        {trabalhosDoMes.map((trabalho) => (
           <button
-            onClick={() => setDevedoresAberto(!devedoresAberto)}
-            className="flex flex-col gap-3 text-left"
+            key={trabalho.id}
+            onClick={() => onEditTrabalho(trabalho)}
+            className={`flex items-center gap-3 py-3 text-left ${trabalhoFinalizado(trabalho) ? "opacity-50" : ""}`}
           >
-            <span className="flex justify-between items-center w-full">
-              <span className="font-semibold">Quem me deve</span>
-              <span className="text-[13px] text-[#9AA0A8]">
-                {devedores.length} {devedores.length === 1 ? "cliente" : "clientes"}{" "}
-                {devedoresAberto ? "▴" : "▾"}
+            <span className="flex flex-col flex-1 min-w-0">
+              <span className="font-semibold truncate">{trabalho.cliente || "Sem cliente"}</span>
+              <span className="text-xs text-[#9AA0A8] truncate">
+                {shortDateRange(trabalho.data, trabalho.data_fim)} · {trabalho.tipo_trabalho || "Trabalho"}
+              </span>
+              <span className="flex gap-1.5 mt-1">
+                <span className={`text-[11px] px-2 py-0.5 rounded-full ${trabalho.entregue ? "bg-[#23404D] text-[#9FC3D3]" : "bg-[#22262C] text-[#9AA0A8]"}`}>
+                  {trabalho.entregue ? "Entregue" : "Não entregue"}
+                </span>
+                <span className={`text-[11px] px-2 py-0.5 rounded-full ${trabalho.recebido ? "bg-[#23404D] text-[#9FC3D3]" : "bg-[#22262C] text-[#9AA0A8]"}`}>
+                  {trabalho.recebido
+                    ? "Recebido"
+                    : Number(trabalho.valor_recebido || 0) > 0
+                      ? "Recebido em parte"
+                      : "A receber"}
+                </span>
               </span>
             </span>
-            <span className="text-3xl font-bold text-[#4FB3D9] tabular-nums">
-              {money(totalAReceber)}
-            </span>
+            <span className="font-semibold tabular-nums">{money(trabalho.valor_cobrado)}</span>
           </button>
+        ))}
+        {trabalhosDoMes.length === 0 && (
+          <p className="py-3 text-sm text-[#9AA0A8]">Nenhum trabalho neste mês.</p>
+        )}
+      </BlocoAbrir>
 
-          {!devedoresAberto && devedores.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {devedores.slice(0, 3).map(({ trabalho, falta }) => (
-                <span key={trabalho.id} className="text-xs px-2.5 py-1.5 rounded-full bg-[#22262C]">
-                  {trabalho.cliente || "Sem cliente"} {money(falta)}
-                </span>
-              ))}
-              {devedores.length > 3 && (
-                <span className="text-xs px-2.5 py-1.5 rounded-full bg-[#22262C]">
-                  +{devedores.length - 3}
-                </span>
-              )}
-            </div>
-          )}
-
-          {devedoresAberto && (
-            <div className="flex flex-col divide-y divide-[#22262C]">
-              {devedores.map(({ trabalho, falta }) => (
-                <div key={trabalho.id} className="flex items-center gap-3 py-3">
-                  <button
-                    onClick={() => onEditTrabalho(trabalho)}
-                    className="flex flex-col flex-1 min-w-0 text-left"
-                  >
-                    <span className="font-semibold truncate">
-                      {trabalho.cliente || "Sem cliente"}
-                    </span>
-                    <span className="text-xs text-[#9AA0A8]">
-                      {shortDate(trabalho.data)}
-                      {Number(trabalho.valor_recebido || 0) > 0
-                        ? ` · pagou ${money(trabalho.valor_recebido)} de ${money(trabalho.valor_cobrado)}`
-                        : trabalho.entregue
-                          ? " · entregue"
-                          : " · não entregue"}
-                    </span>
-                  </button>
-                  <span className="font-semibold tabular-nums">{money(falta)}</span>
-                  <button
-                    disabled={saving}
-                    onClick={() => onRecebi(trabalho)}
-                    className="h-9 px-3 rounded-full border border-[#4FB3D9] text-[#4FB3D9] text-[13px] font-semibold disabled:opacity-50"
-                  >
-                    Recebi
-                  </button>
-                </div>
-              ))}
-              {devedores.length === 0 && (
-                <p className="py-3 text-sm text-[#9AA0A8]">Ninguém te deve nada.</p>
-              )}
-            </div>
-          )}
-        </div>
-
-        <button
-          onClick={() => setFixosAberto(!fixosAberto)}
-          className="col-span-2 bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-2 text-left"
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9AA0A8" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7" /><path d="M21 4v5h-5" /></svg>
-          <span className="text-[13px] text-[#9AA0A8]">Fixos do mês</span>
-          <span className="text-xl font-bold tabular-nums">{money(stats.totalFixos)}</span>
-          <span className="text-xs text-[#9AA0A8]">
-            {stats.fixosDoMes.length} contas e assinaturas {fixosAberto ? "▴" : "▾"}
-          </span>
-        </button>
-
-        {fixosAberto && (
-          <div className="col-span-2 bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col divide-y divide-[#22262C]">
-            {stats.fixosDoMes.map((fixo) => (
-              <div key={fixo.id} className="flex items-center gap-3 py-2.5">
-                <span className="flex flex-col flex-1">
-                  <span className="font-medium">{fixo.nome}</span>
-                  <span className="text-xs text-[#9AA0A8]">
-                    {fixo.forma_pagamento === "Cartão" ? "No crédito" : "Fora do cartão"} · {fixo.tipo}
-                  </span>
-                </span>
-                <span className="tabular-nums font-semibold">{money(fixo.valor)}</span>
-              </div>
-            ))}
+      <BlocoAbrir
+        titulo={`Gastos de ${mesMinusculo}`}
+        detalhe={`Crédito ${money(stats.porForma.credito)} · Débito ${money(stats.porForma.debito)} · Pix ${money(stats.porForma.pix)}`}
+        valor={money(totalGastosLancados + stats.assinaturasCartao.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0))}
+        corValor="text-[#F2994A]"
+        aberto={aberto === "gastos"}
+        onToggle={() => alternar("gastos")}
+      >
+        {stats.gastosDoMes.map((custo) => (
+          <button
+            key={custo.id}
+            onClick={() => onEditCusto(custo)}
+            className="flex items-center gap-3 py-2.5 text-left"
+          >
+            <span className="flex flex-col flex-1 min-w-0">
+              <span className="font-medium truncate">{custo.nome}</span>
+              <span className="text-xs text-[#9AA0A8] truncate">
+                {shortDate(custo.data)} · {categoriaDoCusto(custo)} · {nomeFormaPagamento(custo.forma_pagamento)}
+              </span>
+            </span>
+            <span className="tabular-nums font-semibold">{money(custo.valor)}</span>
+          </button>
+        ))}
+        {stats.assinaturasCartao.length > 0 && (
+          <div className="flex items-center gap-3 py-2.5">
+            <span className="flex flex-col flex-1 min-w-0">
+              <span className="font-medium">Assinaturas</span>
+              <span className="text-xs text-[#9AA0A8] truncate">
+                {stats.assinaturasCartao.map((fixo) => fixo.nome).join(", ")} · Crédito
+              </span>
+            </span>
+            <span className="tabular-nums font-semibold">
+              {money(stats.assinaturasCartao.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0))}
+            </span>
           </div>
         )}
+        {stats.gastosDoMes.length === 0 && stats.assinaturasCartao.length === 0 && (
+          <p className="py-3 text-sm text-[#9AA0A8]">Nenhum gasto neste mês.</p>
+        )}
+      </BlocoAbrir>
 
-        <div className="col-span-2 bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-3">
-          <span className="font-semibold">Pra onde foi o dinheiro</span>
-          {totalCategorias > 0 ? (
-            <>
-              <div className="flex h-3.5 rounded-full overflow-hidden gap-0.5">
-                {stats.categorias.map((categoria, index) => (
-                  <div
-                    key={categoria.nome}
-                    style={{
-                      width: `${(categoria.valor / totalCategorias) * 100}%`,
-                      background: CORES_CATEGORIAS[index % CORES_CATEGORIAS.length],
-                    }}
-                  />
-                ))}
-              </div>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[13px]">
-                {stats.categorias.map((categoria, index) => (
-                  <span key={categoria.nome} className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-sm shrink-0"
-                      style={{ background: CORES_CATEGORIAS[index % CORES_CATEGORIAS.length] }}
-                    />
-                    <span className="truncate">{categoria.nome}</span>
-                    <b className="ml-auto tabular-nums">{money(categoria.valor)}</b>
-                  </span>
-                ))}
-              </div>
-            </>
-          ) : (
-            <p className="text-sm text-[#9AA0A8]">Nenhum gasto neste mês.</p>
-          )}
-        </div>
+      <BlocoAbrir
+        titulo="Contas fixas"
+        detalhe="Carro, contas e impostos fora do cartão"
+        valor={money(stats.porForma.fixosForaCartao)}
+        aberto={aberto === "fixos"}
+        onToggle={() => alternar("fixos")}
+      >
+        {stats.fixosDoMes
+          .filter((fixo) => fixo.forma_pagamento !== "Cartão")
+          .map((fixo) => (
+            <div key={fixo.id} className="flex items-center gap-3 py-2.5">
+              <span className="flex flex-col flex-1">
+                <span className="font-medium">{fixo.nome}</span>
+                <span className="text-xs text-[#9AA0A8]">{fixo.categoria || "Contas"} · {fixo.tipo}</span>
+              </span>
+              <span className="tabular-nums font-semibold">{money(fixo.valor)}</span>
+            </div>
+          ))}
+      </BlocoAbrir>
+    </div>
+  );
+}
+
+function BarrasHorizontais({
+  itens,
+}: {
+  itens: { nome: string; valor: number; cor: string }[];
+}) {
+  const total = itens.reduce((sum, item) => sum + item.valor, 0);
+  if (total <= 0) {
+    return <p className="text-sm text-[#9AA0A8]">Nenhum gasto neste mês.</p>;
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      {itens
+        .filter((item) => item.valor > 0)
+        .map((item) => (
+          <div key={item.nome} className="flex flex-col gap-1.5">
+            <div className="flex justify-between text-sm">
+              <span>{item.nome}</span>
+              <span className="tabular-nums font-semibold">
+                {money(item.valor)}{" "}
+                <span className="text-[#9AA0A8] font-normal">
+                  {Math.round((item.valor / total) * 100)}%
+                </span>
+              </span>
+            </div>
+            <div className="h-2.5 rounded-full bg-[#22262C] overflow-hidden">
+              <div
+                className="h-full rounded-full"
+                style={{ width: `${(item.valor / total) * 100}%`, background: item.cor }}
+              />
+            </div>
+          </div>
+        ))}
+    </div>
+  );
+}
+
+function Graficos({
+  month,
+  setMonth,
+  stats,
+}: {
+  month: string;
+  setMonth: (month: string) => void;
+  stats: StatsPainel;
+}) {
+  return (
+    <div className="space-y-3 max-w-xl mx-auto md:max-w-3xl">
+      <CabecalhoMes month={month} setMonth={setMonth} />
+
+      <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-4">
+        <span className="font-semibold">Pra onde foi o dinheiro</span>
+        <BarrasHorizontais
+          itens={stats.categorias.map((categoria, index) => ({
+            nome: categoria.nome,
+            valor: categoria.valor,
+            cor: CORES_CATEGORIAS[index % CORES_CATEGORIAS.length],
+          }))}
+        />
+      </div>
+
+      <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-4">
+        <span className="font-semibold">Como eu paguei</span>
+        <BarrasHorizontais
+          itens={[
+            { nome: "Crédito", valor: stats.porForma.credito, cor: "#C9A6F2" },
+            { nome: "Débito", valor: stats.porForma.debito, cor: "#4FB3D9" },
+            { nome: "Pix", valor: stats.porForma.pix, cor: "#7FD1AE" },
+            { nome: "Contas fixas (boleto/débito automático)", valor: stats.porForma.fixosForaCartao, cor: "#9AA0A8" },
+          ]}
+        />
       </div>
     </div>
   );
