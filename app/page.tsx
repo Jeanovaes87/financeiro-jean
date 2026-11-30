@@ -96,11 +96,105 @@ const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
   .replace(/\/$/, "");
 const SUPABASE_KEY = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
 
-const headers = {
-  apikey: SUPABASE_KEY,
-  Authorization: `Bearer ${SUPABASE_KEY}`,
-  "Content-Type": "application/json",
+const SESSAO_KEY = "financeiro-jean-sessao";
+
+type Sessao = {
+  access_token: string;
+  refresh_token: string;
+  expires_at: number;
 };
+
+let tokenAtual = "";
+
+function authHeaders() {
+  return {
+    apikey: SUPABASE_KEY,
+    Authorization: `Bearer ${tokenAtual || SUPABASE_KEY}`,
+    "Content-Type": "application/json",
+  };
+}
+
+function lerSessao(): Sessao | null {
+  try {
+    return JSON.parse(localStorage.getItem(SESSAO_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function salvarSessao(sessao: Sessao) {
+  localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
+}
+
+function sair() {
+  localStorage.removeItem(SESSAO_KEY);
+  tokenAtual = "";
+  window.location.reload();
+}
+
+async function renovarSessao(sessao: Sessao): Promise<Sessao | null> {
+  const response = await fetch(
+    `${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`,
+    {
+      method: "POST",
+      headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: sessao.refresh_token }),
+    },
+  );
+  if (!response.ok) return null;
+  const data = await response.json();
+  return {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_at: Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600),
+  };
+}
+
+async function obterSessaoValida(): Promise<Sessao | null> {
+  if (typeof window === "undefined") return null;
+
+  if (window.location.hash.includes("access_token=")) {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const expiresIn = Number(params.get("expires_in") || 3600);
+    salvarSessao({
+      access_token: params.get("access_token") || "",
+      refresh_token: params.get("refresh_token") || "",
+      expires_at:
+        Number(params.get("expires_at")) ||
+        Math.floor(Date.now() / 1000) + expiresIn,
+    });
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+
+  let sessao = lerSessao();
+  if (!sessao || !sessao.access_token) return null;
+
+  if (sessao.expires_at - 60 < Date.now() / 1000) {
+    sessao = await renovarSessao(sessao);
+    if (!sessao) {
+      localStorage.removeItem(SESSAO_KEY);
+      tokenAtual = "";
+      return null;
+    }
+    salvarSessao(sessao);
+  }
+
+  tokenAtual = sessao.access_token;
+  return sessao;
+}
+
+async function enviarLinkDeAcesso(email: string) {
+  const redirect = encodeURIComponent(window.location.origin);
+  const response = await fetch(
+    `${SUPABASE_URL}/auth/v1/otp?redirect_to=${redirect}`,
+    {
+      method: "POST",
+      headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ email, create_user: true }),
+    },
+  );
+  if (!response.ok) throw new Error(await response.text());
+}
 
 const moeda = new Intl.NumberFormat("pt-BR", {
   style: "currency",
@@ -317,6 +411,7 @@ function custoToForm(custo: Custo): CustoForm {
 }
 
 async function apiGet<T>(table: string): Promise<T[]> {
+  await obterSessaoValida();
   if (!SUPABASE_URL) {
     throw new Error("NEXT_PUBLIC_SUPABASE_URL está vazia no Vercel.");
   }
@@ -328,7 +423,7 @@ async function apiGet<T>(table: string): Promise<T[]> {
   const endpoint = `${SUPABASE_URL}/rest/v1/${table}?select=*&order=data.asc,created_at.asc`;
 
   const response = await fetch(endpoint, {
-    headers,
+    headers: authHeaders(),
     cache: "no-store",
   });
 
@@ -343,6 +438,7 @@ async function apiGet<T>(table: string): Promise<T[]> {
 }
 
 async function apiGetFreelas(): Promise<Freela[]> {
+  await obterSessaoValida();
   if (!SUPABASE_URL) {
     throw new Error("NEXT_PUBLIC_SUPABASE_URL está vazia no Vercel.");
   }
@@ -354,7 +450,7 @@ async function apiGetFreelas(): Promise<Freela[]> {
   const endpoint = `${SUPABASE_URL}/rest/v1/freelas?select=*&order=created_at.asc`;
 
   const response = await fetch(endpoint, {
-    headers,
+    headers: authHeaders(),
     cache: "no-store",
   });
 
@@ -369,8 +465,9 @@ async function apiGetFreelas(): Promise<Freela[]> {
 }
 
 async function apiGetPorCriacao<T>(table: string): Promise<T[]> {
+  await obterSessaoValida();
   const endpoint = `${SUPABASE_URL}/rest/v1/${table}?select=*&order=created_at.asc`;
-  const response = await fetch(endpoint, { headers, cache: "no-store" });
+  const response = await fetch(endpoint, { headers: authHeaders(), cache: "no-store" });
   if (!response.ok) {
     const text = await response.text();
     throw new Error(
@@ -415,9 +512,10 @@ function fixoValeNoMes(fixo: CustoFixo, month: string) {
 }
 
 async function apiInsert<T>(table: string, body: unknown): Promise<T> {
+  await obterSessaoValida();
   const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
     method: "POST",
-    headers: { ...headers, Prefer: "return=representation" },
+    headers: { ...authHeaders(), Prefer: "return=representation" },
     body: JSON.stringify(body),
   });
 
@@ -431,9 +529,10 @@ async function apiUpdate<T>(
   id: string,
   body: unknown,
 ): Promise<T> {
+  await obterSessaoValida();
   const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, {
     method: "PATCH",
-    headers: { ...headers, Prefer: "return=representation" },
+    headers: { ...authHeaders(), Prefer: "return=representation" },
     body: JSON.stringify(body),
   });
 
@@ -443,9 +542,10 @@ async function apiUpdate<T>(
 }
 
 async function apiDelete(table: string, id: string) {
+  await obterSessaoValida();
   const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, {
     method: "DELETE",
-    headers,
+    headers: authHeaders(),
   });
 
   if (!response.ok) throw new Error(await response.text());
@@ -474,6 +574,7 @@ export default function FinanceiroJeanNovaes() {
   const [fixosAberto, setFixosAberto] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [logado, setLogado] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [erro, setErro] = useState("");
 
@@ -514,18 +615,26 @@ export default function FinanceiroJeanNovaes() {
       if (mes) setMonth(mes);
     } catch (error) {
       console.error(error);
-      setErro(
+      const mensagem =
         error instanceof Error
           ? error.message
-          : "Erro desconhecido ao carregar dados.",
-      );
+          : "Erro desconhecido ao carregar dados.";
+      if (/Status 401|JWT/i.test(mensagem)) {
+        setLogado(false);
+        return;
+      }
+      setErro(mensagem);
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    carregarDados();
+    obterSessaoValida().then((sessao) => {
+      setLogado(Boolean(sessao));
+      if (sessao) carregarDados();
+      else setLoading(false);
+    });
   }, []);
 
   const trabalhosDoMes = useMemo(() => {
@@ -1080,6 +1189,14 @@ export default function FinanceiroJeanNovaes() {
     Cartão: "▰",
   };
 
+  if (logado === null) {
+    return <main className="min-h-screen bg-[#0F1114]" />;
+  }
+
+  if (!logado) {
+    return <TelaLogin />;
+  }
+
   return (
     <main className="min-h-screen bg-[#070b0f] text-white pb-28 md:pb-8 md:flex selection:bg-cyan-300 selection:text-slate-950">
       <aside className="hidden md:flex w-72 border-r border-white/8 p-6 flex-col gap-3 sticky top-0 h-screen bg-[#0b1015]">
@@ -1089,6 +1206,12 @@ export default function FinanceiroJeanNovaes() {
           </p>
           <h2 className="text-2xl font-bold mt-1">Financeiro</h2>
         </div>
+        <button
+          onClick={sair}
+          className="order-last mt-auto text-left text-sm text-cyan-50/50 hover:text-white px-4 py-2"
+        >
+          Sair
+        </button>
 
         {navItems.map((item) => (
           <button
@@ -2628,5 +2751,82 @@ function PainelBlocos({
         </div>
       </div>
     </div>
+  );
+}
+
+function TelaLogin() {
+  const [email, setEmail] = useState("");
+  const [estado, setEstado] = useState<"livre" | "enviando" | "enviado" | "erro">("livre");
+
+  const erroNoLink =
+    typeof window !== "undefined" && window.location.hash.includes("error")
+      ? new URLSearchParams(window.location.hash.slice(1)).get("error_description")
+      : null;
+
+  async function enviar() {
+    if (!email.trim()) return;
+    try {
+      setEstado("enviando");
+      await enviarLinkDeAcesso(email.trim());
+      setEstado("enviado");
+    } catch (error) {
+      console.error(error);
+      setEstado("erro");
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-[#0F1114] text-[#F2F1EE] flex items-center justify-center p-6">
+      <div className="w-full max-w-sm flex flex-col gap-5">
+        <div className="flex flex-col gap-1">
+          <span className="text-xs uppercase tracking-[0.2em] text-[#9AA0A8]">
+            Jean Novaes Audiovisual
+          </span>
+          <h1 className="text-3xl font-bold">Financeiro</h1>
+        </div>
+
+        {estado === "enviado" ? (
+          <div className="bg-[#16242B] border border-[#23404D] rounded-2xl p-5 flex flex-col gap-2">
+            <span className="font-semibold">Link enviado!</span>
+            <span className="text-sm text-[#9FC3D3]">
+              Abra seu e-mail neste aparelho e toque no link pra entrar. Se não
+              aparecer, olhe no spam.
+            </span>
+          </div>
+        ) : (
+          <>
+            <label className="flex flex-col gap-2">
+              <span className="text-sm text-[#9AA0A8]">Seu e-mail</span>
+              <input
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") enviar();
+                }}
+                placeholder="voce@gmail.com"
+                className="h-14 rounded-2xl bg-[#181B20] border border-[#2A2F36] px-4 text-base outline-none focus:border-[#4FB3D9]"
+              />
+            </label>
+            <button
+              onClick={enviar}
+              disabled={estado === "enviando"}
+              className="h-14 rounded-2xl bg-[#4FB3D9] text-[#0F1114] font-semibold disabled:opacity-60"
+            >
+              {estado === "enviando" ? "Enviando..." : "Enviar link de acesso"}
+            </button>
+            {(estado === "erro" || erroNoLink) && (
+              <p className="text-sm text-[#F2994A]">
+                {erroNoLink
+                  ? "O link expirou ou já foi usado. Peça um novo."
+                  : "Não consegui enviar o link. Tente de novo em alguns minutos."}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    </main>
   );
 }
