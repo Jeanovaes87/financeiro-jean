@@ -747,6 +747,14 @@ export default function FinanceiroJeanNovaes() {
       totalFixos,
       fatura,
       categorias,
+      comprasCartao: custosDoMes
+        .filter((custo) => custo.forma_pagamento === "Cartão")
+        .sort((a, b) =>
+          `${b.data}${b.created_at || ""}`.localeCompare(`${a.data}${a.created_at || ""}`),
+        ),
+      assinaturasCartao: fixosDoMes.filter(
+        (fixo) => fixo.forma_pagamento === "Cartão",
+      ),
     };
   }, [trabalhosDoMes, custosDoMes, freelas, fixos, month]);
 
@@ -1266,6 +1274,7 @@ export default function FinanceiroJeanNovaes() {
               setFixosAberto={setFixosAberto}
               onRecebi={marcarRecebido}
               onEditTrabalho={abrirEdicaoTrabalho}
+              onEditCusto={abrirEdicaoCusto}
               saving={saving}
             />
           )}
@@ -2530,6 +2539,7 @@ function PainelBlocos({
   setFixosAberto,
   onRecebi,
   onEditTrabalho,
+  onEditCusto,
   saving,
 }: {
   month: string;
@@ -2542,6 +2552,8 @@ function PainelBlocos({
     totalFixos: number;
     fatura: number;
     categorias: { nome: string; valor: number }[];
+    comprasCartao: Custo[];
+    assinaturasCartao: CustoFixo[];
   };
   devedores: { trabalho: Trabalho; falta: number }[];
   totalAReceber: number;
@@ -2551,8 +2563,10 @@ function PainelBlocos({
   setFixosAberto: (value: boolean) => void;
   onRecebi: (trabalho: Trabalho) => void;
   onEditTrabalho: (trabalho: Trabalho) => void;
+  onEditCusto: (custo: Custo) => void;
   saving: boolean;
 }) {
+  const [verTodasCartao, setVerTodasCartao] = useState(false);
   const totalCategorias = stats.categorias.reduce((s, c) => s + c.valor, 0);
   const sobrouNegativo = stats.sobrou < 0;
 
@@ -2611,6 +2625,55 @@ function PainelBlocos({
             <span className="text-[13px] text-[#D8B49A]">Gastei</span>
             <span className="text-xl font-bold tabular-nums">{money(stats.saiu)}</span>
           </span>
+        </div>
+
+        <div className="col-span-2 bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-3">
+          <div className="flex items-center gap-3">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9AA0A8" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18" /></svg>
+            <span className="font-semibold flex-1">Cartão em {nomeDoMes(month).split(" ")[0].toLowerCase()}</span>
+            <span className="text-xl font-bold tabular-nums">{money(stats.fatura)}</span>
+          </div>
+          <div className="flex flex-col divide-y divide-[#22262C]">
+            {(verTodasCartao ? stats.comprasCartao : stats.comprasCartao.slice(0, 5)).map((custo) => (
+              <button
+                key={custo.id}
+                onClick={() => onEditCusto(custo)}
+                className="flex items-center gap-3 py-2.5 text-left"
+              >
+                <span className="flex flex-col flex-1 min-w-0">
+                  <span className="font-medium truncate">{custo.nome}</span>
+                  <span className="text-xs text-[#9AA0A8]">
+                    {shortDate(custo.data)} · {custo.categoria || "Outros"}
+                  </span>
+                </span>
+                <span className="tabular-nums font-semibold">{money(custo.valor)}</span>
+              </button>
+            ))}
+            {stats.assinaturasCartao.length > 0 && (
+              <div className="flex items-center gap-3 py-2.5">
+                <span className="flex flex-col flex-1 min-w-0">
+                  <span className="font-medium">Assinaturas</span>
+                  <span className="text-xs text-[#9AA0A8] truncate">
+                    {stats.assinaturasCartao.map((fixo) => fixo.nome).join(", ")}
+                  </span>
+                </span>
+                <span className="tabular-nums font-semibold">
+                  {money(stats.assinaturasCartao.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0))}
+                </span>
+              </div>
+            )}
+            {stats.comprasCartao.length === 0 && stats.assinaturasCartao.length === 0 && (
+              <p className="py-2.5 text-sm text-[#9AA0A8]">Nenhuma compra no cartão neste mês.</p>
+            )}
+          </div>
+          {stats.comprasCartao.length > 5 && (
+            <button
+              onClick={() => setVerTodasCartao(!verTodasCartao)}
+              className="text-sm font-semibold text-[#4FB3D9] text-left"
+            >
+              {verTodasCartao ? "Mostrar menos" : `Ver todas (${stats.comprasCartao.length})`}
+            </button>
+          )}
         </div>
 
         <div className="col-span-2 bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-3">
@@ -2682,16 +2745,9 @@ function PainelBlocos({
           )}
         </div>
 
-        <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-2">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9AA0A8" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18" /></svg>
-          <span className="text-[13px] text-[#9AA0A8]">Cartão este mês</span>
-          <span className="text-xl font-bold tabular-nums">{money(stats.fatura)}</span>
-          <span className="text-xs text-[#9AA0A8]">Compras no crédito</span>
-        </div>
-
         <button
           onClick={() => setFixosAberto(!fixosAberto)}
-          className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-2 text-left"
+          className="col-span-2 bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-2 text-left"
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9AA0A8" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7" /><path d="M21 4v5h-5" /></svg>
           <span className="text-[13px] text-[#9AA0A8]">Fixos do mês</span>
