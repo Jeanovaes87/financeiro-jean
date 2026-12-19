@@ -504,10 +504,16 @@ function valorFaltando(trabalho: Trabalho) {
 }
 
 function categoriaDoCusto(custo: Custo) {
+  if (
+    custo.categoria &&
+    custo.categoria !== "Outros" &&
+    custo.categoria !== "Custo do trabalho"
+  ) {
+    return custo.categoria;
+  }
   if (custo.trabalho_id || custo.categoria === "Custo do trabalho") {
     return "Custos de trabalho";
   }
-  if (custo.categoria && custo.categoria !== "Outros") return custo.categoria;
   const nome = (custo.nome || "").toLowerCase();
   if (/gasolina|posto|combust|pedag|uber|estaciona/.test(nome)) return "Combustível";
   if (/mercado|almo|jantar|lanche|pão|restaurante|ifood|comida|caf/.test(nome)) return "Alimentação";
@@ -1357,7 +1363,13 @@ export default function FinanceiroJeanNovaes() {
           )}
 
           {activeTab === "Gráficos" && (
-            <Graficos month={month} setMonth={setMonth} stats={stats} />
+            <Graficos
+              month={month}
+              setMonth={setMonth}
+              stats={stats}
+              trabalhos={trabalhos}
+              onEditCusto={abrirEdicaoCusto}
+            />
           )}
 
           {trabalhoEditando && (
@@ -2821,8 +2833,14 @@ function PainelBlocos({
 
 function BarrasHorizontais({
   itens,
+  selecionado,
+  onSelect,
+  renderDetalhe,
 }: {
   itens: { nome: string; valor: number; cor: string }[];
+  selecionado?: string | null;
+  onSelect?: (nome: string) => void;
+  renderDetalhe?: (nome: string) => React.ReactNode;
 }) {
   const total = itens.reduce((sum, item) => sum + item.valor, 0);
   if (total <= 0) {
@@ -2834,8 +2852,22 @@ function BarrasHorizontais({
         .filter((item) => item.valor > 0)
         .map((item) => (
           <div key={item.nome} className="flex flex-col gap-1.5">
-            <div className="flex justify-between text-sm">
-              <span>{item.nome}</span>
+            <button
+              type="button"
+              disabled={!onSelect}
+              onClick={() => onSelect && onSelect(item.nome)}
+              className="flex flex-col gap-1.5 text-left w-full disabled:cursor-default"
+            >
+            <div className="flex justify-between text-sm w-full">
+              <span>
+                {item.nome}
+                {onSelect && (
+                  <span className="text-[#9AA0A8]">
+                    {" "}
+                    {selecionado === item.nome ? "▴" : "▾"}
+                  </span>
+                )}
+              </span>
               <span className="tabular-nums font-semibold">
                 {money(item.valor)}{" "}
                 <span className="text-[#9AA0A8] font-normal">
@@ -2849,6 +2881,8 @@ function BarrasHorizontais({
                 style={{ width: `${(item.valor / total) * 100}%`, background: item.cor }}
               />
             </div>
+            </button>
+            {selecionado === item.nome && renderDetalhe && renderDetalhe(item.nome)}
           </div>
         ))}
     </div>
@@ -2859,23 +2893,122 @@ function Graficos({
   month,
   setMonth,
   stats,
+  trabalhos,
+  onEditCusto,
 }: {
   month: string;
   setMonth: (month: string) => void;
   stats: StatsPainel;
+  trabalhos: Trabalho[];
+  onEditCusto: (custo: Custo) => void;
 }) {
+  const [categoriaAberta, setCategoriaAberta] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCategoriaAberta(null);
+  }, [month]);
+
+  const nomeDoTrabalho = (id?: string | null) => {
+    if (!id) return "";
+    const trabalho = trabalhos.find((item) => item.id === id);
+    if (!trabalho) return "";
+    return [trabalho.tipo_trabalho, trabalho.cliente].filter(Boolean).join(" · ");
+  };
+
+  const detalheCategoria = (nome: string) => {
+    const custos = stats.gastosDoMes.filter(
+      (custo) => categoriaDoCusto(custo) === nome && Number(custo.valor || 0) > 0,
+    );
+    const fixos = stats.fixosDoMes.filter(
+      (fixo) => (fixo.categoria || "Contas") === nome && Number(fixo.valor || 0) > 0,
+    );
+    const total =
+      custos.reduce((sum, custo) => sum + Number(custo.valor || 0), 0) +
+      fixos.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0);
+
+    return (
+      <div className="mt-1 mb-2 rounded-2xl bg-[#0F1114] border border-[#2A2F36] px-3 py-2 flex flex-col">
+        <div className="flex justify-between text-xs text-[#9AA0A8] py-1.5">
+          <span>
+            {custos.length + fixos.length}{" "}
+            {custos.length + fixos.length === 1 ? "lançamento" : "lançamentos"}
+          </span>
+          <span className="tabular-nums">Total {money(total)}</span>
+        </div>
+        {custos.map((custo) => {
+          const trabalho = nomeDoTrabalho(custo.trabalho_id);
+          return (
+            <button
+              key={custo.id}
+              type="button"
+              onClick={() => onEditCusto(custo)}
+              className="flex items-start gap-3 py-2.5 text-left border-t border-white/5"
+            >
+              <span className="text-xs text-[#9AA0A8] tabular-nums w-12 shrink-0 pt-0.5">
+                {shortDate(custo.data)}
+              </span>
+              <span className="flex flex-col flex-1 min-w-0">
+                <span className="font-medium text-sm">{custo.nome || "Sem nome"}</span>
+                {trabalho && (
+                  <span className="text-xs text-[#4FB3D9]">{trabalho}</span>
+                )}
+                {custo.observacoes && (
+                  <span className="text-xs text-[#9AA0A8]">{custo.observacoes}</span>
+                )}
+                <span className="text-xs text-[#9AA0A8]">
+                  {nomeFormaPagamento(custo.forma_pagamento)}
+                </span>
+              </span>
+              <span className="tabular-nums font-semibold text-sm">{money(custo.valor)}</span>
+            </button>
+          );
+        })}
+        {fixos.map((fixo) => (
+          <div
+            key={fixo.id}
+            className="flex items-start gap-3 py-2.5 border-t border-white/5"
+          >
+            <span className="text-xs text-[#9AA0A8] w-12 shrink-0 pt-0.5">Fixo</span>
+            <span className="flex flex-col flex-1 min-w-0">
+              <span className="font-medium text-sm">{fixo.nome}</span>
+              <span className="text-xs text-[#9AA0A8]">
+                Conta fixa · {fixo.forma_pagamento === "Cartão" ? "Crédito" : "Fora do cartão"}
+              </span>
+            </span>
+            <span className="tabular-nums font-semibold text-sm">{money(fixo.valor)}</span>
+          </div>
+        ))}
+        {custos.length + fixos.length === 0 && (
+          <p className="py-2 text-xs text-[#9AA0A8] border-t border-white/5">
+            Aqui entram os freelas pagos do mês.
+          </p>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-3 max-w-xl mx-auto md:max-w-3xl">
       <CabecalhoMes month={month} setMonth={setMonth} />
 
       <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-4">
-        <span className="font-semibold">Pra onde foi o dinheiro</span>
+        <div className="flex flex-col gap-0.5">
+          <span className="font-semibold">Pra onde foi o dinheiro</span>
+          <span className="text-xs text-[#9AA0A8]">
+            Toque numa categoria pra ver cada gasto
+          </span>
+        </div>
         <BarrasHorizontais
           itens={stats.categorias.map((categoria, index) => ({
             nome: categoria.nome,
             valor: categoria.valor,
             cor: CORES_CATEGORIAS[index % CORES_CATEGORIAS.length],
           }))}
+          selecionado={categoriaAberta}
+          onSelect={(nome) =>
+            setCategoriaAberta((atual) => (atual === nome ? null : nome))
+          }
+          renderDetalhe={detalheCategoria}
         />
       </div>
 
