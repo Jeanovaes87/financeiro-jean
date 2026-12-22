@@ -504,6 +504,16 @@ function valorFaltando(trabalho: Trabalho) {
 }
 
 function categoriaDoCusto(custo: Custo) {
+  const base = categoriaBaseDoCusto(custo);
+  if (base === "Combustível") {
+    return custo.tipo === "Trabalho" || custo.trabalho_id
+      ? "Combustível (trabalho)"
+      : "Combustível (pessoal)";
+  }
+  return base;
+}
+
+function categoriaBaseDoCusto(custo: Custo) {
   if (
     custo.categoria &&
     custo.categoria !== "Outros" &&
