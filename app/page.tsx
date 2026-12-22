@@ -2818,6 +2818,7 @@ function PainelBlocos({
         </span>
       </div>
 
+      {ehEmpresa ? (
       <div className="grid grid-cols-3 gap-2">
         <div className="bg-[#F2F1EE] text-[#0F1114] rounded-[20px] p-3 flex flex-col gap-1 min-w-0">
           <span className="text-xs font-medium text-[#4A4F57]">
@@ -2838,6 +2839,16 @@ function PainelBlocos({
           <span className="text-base sm:text-xl font-bold tabular-nums truncate">{moneyCurto(stats.saiu)}</span>
         </div>
       </div>
+      ) : (
+        <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[22px] p-4 flex flex-col gap-1">
+          <span className="text-xs text-[#D8B49A]">Gastei em {mesMinusculo}</span>
+          <span className="text-3xl font-bold tabular-nums">{money(stats.saiu)}</span>
+          <span className="text-xs text-[#D8B49A] leading-relaxed">
+            Crédito {money(stats.porForma.credito)} · Débito {money(stats.porForma.debito)} · Pix{" "}
+            {money(stats.porForma.pix)} · Contas fixas {money(stats.porForma.fixosForaCartao)}
+          </span>
+        </div>
+      )}
 
       {ehEmpresa && (
       <>
@@ -2943,36 +2954,8 @@ function PainelBlocos({
       </>
       )}
 
-      {!ehEmpresa && (
-        <BlocoAbrir
-          titulo={`Entrou em ${mesMinusculo}`}
-          detalhe="Retiradas da empresa e outras entradas"
-          valor={money(stats.entrou)}
-          corValor="text-[#7FD1AE]"
-          aberto={aberto === "entradas"}
-          onToggle={() => alternar("entradas")}
-        >
-          {[...stats.retiradasDoMes, ...stats.entradasPessoaisDoMes].map((movimento) => (
-            <div key={movimento.id} className="flex items-center gap-3 py-2.5">
-              <span className="flex flex-col flex-1 min-w-0">
-                <span className="font-medium truncate">
-                  {movimento.descricao ||
-                    (movimento.tipo === "retirada" ? "Retirada da empresa" : "Entrada")}
-                </span>
-                <span className="text-xs text-[#9AA0A8]">
-                  {shortDate(movimento.data)} ·{" "}
-                  {movimento.tipo === "retirada" ? "Da empresa" : "Outra entrada"}
-                </span>
-              </span>
-              <span className="tabular-nums font-semibold">{money(movimento.valor)}</span>
-            </div>
-          ))}
-          {stats.retiradasDoMes.length + stats.entradasPessoaisDoMes.length === 0 && (
-            <p className="py-3 text-sm text-[#9AA0A8]">Nada entrou no pessoal neste mês.</p>
-          )}
-        </BlocoAbrir>
-      )}
-
+      {ehEmpresa ? (
+      <>
       <BlocoAbrir
         titulo={`Gastos de ${mesMinusculo}`}
         detalhe={`Crédito ${money(stats.porForma.credito)} · Débito ${money(stats.porForma.debito)} · Pix ${money(stats.porForma.pix)}`}
@@ -3033,6 +3016,17 @@ function PainelBlocos({
             </div>
           ))}
       </BlocoAbrir>
+      </>
+      ) : (
+        <Graficos
+          month={month}
+          setMonth={setMonth}
+          stats={stats}
+          trabalhos={[]}
+          onEditCusto={onEditCusto}
+          soCategorias
+        />
+      )}
     </div>
   );
 }
@@ -3101,12 +3095,14 @@ function Graficos({
   stats,
   trabalhos,
   onEditCusto,
+  soCategorias = false,
 }: {
   month: string;
   setMonth: (month: string) => void;
   stats: StatsPainel;
   trabalhos: Trabalho[];
   onEditCusto: (custo: Custo) => void;
+  soCategorias?: boolean;
 }) {
   const [categoriaAberta, setCategoriaAberta] = useState<string | null>(null);
 
@@ -3195,11 +3191,11 @@ function Graficos({
 
   return (
     <div className="space-y-3 max-w-xl mx-auto md:max-w-3xl">
-      <CabecalhoMes month={month} setMonth={setMonth} />
+      {!soCategorias && <CabecalhoMes month={month} setMonth={setMonth} />}
 
       <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-4">
         <div className="flex flex-col gap-0.5">
-          <span className="font-semibold">Pra onde foi o dinheiro</span>
+          <span className="font-semibold">{soCategorias ? "Pra onde foi" : "Pra onde foi o dinheiro"}</span>
           <span className="text-xs text-[#9AA0A8]">
             Toque numa categoria pra ver cada gasto
           </span>
@@ -3218,6 +3214,7 @@ function Graficos({
         />
       </div>
 
+      {!soCategorias && (
       <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-4">
         <span className="font-semibold">Como eu paguei</span>
         <BarrasHorizontais
@@ -3229,6 +3226,7 @@ function Graficos({
           ]}
         />
       </div>
+      )}
     </div>
   );
 }
