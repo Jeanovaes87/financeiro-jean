@@ -58,6 +58,17 @@ type Custo = {
 
 type Lado = "Empresa" | "Pessoal";
 
+type Financiamento = {
+  id: string;
+  nome: string;
+  banco?: string | null;
+  valor_parcela: number | null;
+  total_parcelas: number;
+  pagas_em_dia: number;
+  adiantadas: number;
+  atualizado_em?: string | null;
+};
+
 type Movimento = {
   id: string;
   data: string;
@@ -657,6 +668,7 @@ export default function FinanceiroJeanNovaes() {
   const [devedoresAberto, setDevedoresAberto] = useState(false);
   const [fixosAberto, setFixosAberto] = useState(false);
   const [movimentos, setMovimentos] = useState<Movimento[]>([]);
+  const [financiamentos, setFinanciamentos] = useState<Financiamento[]>([]);
   const [lado, setLadoState] = useState<Lado>("Empresa");
 
   useEffect(() => {
@@ -699,13 +711,14 @@ export default function FinanceiroJeanNovaes() {
       setErro("");
       setLoading(true);
 
-      const [trabalhosData, freelasData, custosData, fixosData, movimentosData] =
+      const [trabalhosData, freelasData, custosData, fixosData, movimentosData, financiamentosData] =
         await Promise.all([
           apiGet<Trabalho>("trabalhos"),
           apiGetFreelas(),
           apiGet<Custo>("custos"),
           apiGetPorCriacao<CustoFixo>("custos_fixos").catch(() => []),
           apiGet<Movimento>("movimentos").catch(() => [] as Movimento[]),
+          apiGetPorCriacao<Financiamento>("financiamentos").catch(() => [] as Financiamento[]),
         ]);
 
       setTrabalhos(trabalhosData);
@@ -713,6 +726,7 @@ export default function FinanceiroJeanNovaes() {
       setCustos(custosData);
       setFixos(fixosData);
       setMovimentos(movimentosData);
+      setFinanciamentos(financiamentosData);
 
       if (mes) setMonth(mes);
     } catch (error) {
@@ -1514,6 +1528,7 @@ export default function FinanceiroJeanNovaes() {
               onEditTrabalho={abrirEdicaoTrabalho}
               onEditCusto={abrirEdicaoCusto}
               saving={saving}
+              financiamentos={financiamentos}
             />
           )}
 
@@ -2916,10 +2931,12 @@ function PainelBlocos({
   onEditTrabalho,
   onEditCusto,
   saving,
+  financiamentos = [],
 }: {
   month: string;
   setMonth: (month: string) => void;
   stats: StatsPainel;
+  financiamentos?: Financiamento[];
   trabalhosDoMes: Trabalho[];
   trabalhoFinalizado: (trabalho: Trabalho) => boolean;
   devedores: { trabalho: Trabalho; falta: number }[];
@@ -3041,6 +3058,58 @@ function PainelBlocos({
           <p className="py-3 text-sm text-[#9AA0A8]">Nenhuma compra no cartão do MEI nesta fatura.</p>
         )}
       </BlocoAbrir>
+
+      {financiamentos.map((fin) => {
+        const pagas = fin.pagas_em_dia + fin.adiantadas;
+        const faltam = Math.max(0, fin.total_parcelas - pagas);
+        const faltaPagar = faltam * Number(fin.valor_parcela || 0);
+        const progresso = fin.total_parcelas > 0 ? (pagas / fin.total_parcelas) * 100 : 0;
+        const ultimaNormal = fin.total_parcelas - fin.adiantadas;
+        return (
+          <BlocoAbrir
+            key={fin.id}
+            titulo={fin.nome}
+            detalhe={`${pagas} de ${fin.total_parcelas} pagas · faltam ${faltam}`}
+            valor={money(faltaPagar)}
+            corValor="text-[#F2994A]"
+            aberto={aberto === `fin-${fin.id}`}
+            onToggle={() => alternar(`fin-${fin.id}`)}
+          >
+            <div className="py-3 flex flex-col gap-2">
+              <div className="h-2.5 rounded-full bg-[#22262C] overflow-hidden">
+                <div className="h-full rounded-full bg-[#7FD1AE]" style={{ width: `${progresso}%` }} />
+              </div>
+              <span className="text-xs text-[#9AA0A8]">{Math.round(progresso)}% pago</span>
+            </div>
+            <div className="flex justify-between py-2.5 text-sm">
+              <span className="text-[#9AA0A8]">Parcela</span>
+              <span className="tabular-nums">{money(fin.valor_parcela)}</span>
+            </div>
+            <div className="flex justify-between py-2.5 text-sm">
+              <span className="text-[#9AA0A8]">Pagas no mês certo</span>
+              <span className="tabular-nums">{fin.pagas_em_dia} (até a {fin.pagas_em_dia}ª)</span>
+            </div>
+            <div className="flex justify-between py-2.5 text-sm">
+              <span className="text-[#9AA0A8]">Adiantadas do final</span>
+              <span className="tabular-nums">
+                {fin.adiantadas > 0
+                  ? `${fin.adiantadas} (${fin.adiantadas === 1 ? `a ${fin.total_parcelas}ª` : `da ${ultimaNormal + 1}ª à ${fin.total_parcelas}ª`})`
+                  : "nenhuma"}
+              </span>
+            </div>
+            <div className="flex justify-between py-2.5 text-sm">
+              <span className="text-[#9AA0A8]">Próxima parcela</span>
+              <span className="tabular-nums">{faltam > 0 ? `${fin.pagas_em_dia + 1}ª` : "Quitado!"}</span>
+            </div>
+            {fin.banco && (
+              <div className="flex justify-between py-2.5 text-sm">
+                <span className="text-[#9AA0A8]">Banco</span>
+                <span>{fin.banco}</span>
+              </div>
+            )}
+          </BlocoAbrir>
+        );
+      })}
 
       <BlocoAbrir
         titulo="Retiradas pra você"
