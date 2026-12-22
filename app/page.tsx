@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 type Trabalho = {
   id: string;
   data: string;
+  recebido_em?: string | null;
   data_fim?: string | null;
   cliente: string | null;
   tipo_trabalho: string | null;
@@ -51,6 +52,7 @@ type Custo = {
   trabalho_id?: string | null;
   observacoes?: string | null;
   conta?: string | null;
+  pago_pela?: string | null;
   created_at?: string;
 };
 
@@ -59,7 +61,7 @@ type Lado = "Empresa" | "Pessoal";
 type Movimento = {
   id: string;
   data: string;
-  tipo: "retirada" | "entrada" | "saldo";
+  tipo: "retirada" | "entrada" | "saldo" | "pagamento";
   conta: Lado;
   valor: number | null;
   descricao?: string | null;
@@ -73,6 +75,37 @@ function ladoDoCusto(custo: Custo): Lado {
 
 function ladoDoFixo(fixo: CustoFixo): Lado {
   return fixo.tipo === "Empresa" ? "Empresa" : "Pessoal";
+}
+
+const LIMITE_CARTAO_MEI = 4000;
+const DIA_FECHAMENTO_CARTAO = 3;
+
+function horaDe(texto?: string | null) {
+  if (!texto) return 0;
+  const iso = texto.replace(" ", "T");
+  const comFuso = /[zZ]$|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`;
+  const valor = Date.parse(comFuso);
+  return Number.isNaN(valor) ? 0 : valor;
+}
+
+function ehCartaoMei(custo: Custo) {
+  if (custo.forma_pagamento !== "Cartão") return false;
+  if ((custo.observacoes || "").startsWith("Cartão MEI")) return true;
+  return horaDe(custo.created_at) >= Date.parse("2026-12-22T21:30:00Z");
+}
+
+function cicloDoCartao() {
+  const hoje = new Date();
+  const ano = hoje.getFullYear();
+  const mes = hoje.getMonth();
+  const iso = (a: number, m: number) => {
+    const d = new Date(a, m, DIA_FECHAMENTO_CARTAO);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  if (hoje.getDate() <= DIA_FECHAMENTO_CARTAO) {
+    return { inicio: iso(ano, mes - 1), fim: iso(ano, mes) };
+  }
+  return { inicio: iso(ano, mes), fim: iso(ano, mes + 1) };
 }
 
 type CustoRascunho = {
@@ -105,6 +138,7 @@ type TrabalhoForm = {
 
 type CustoForm = {
   data: string;
+  conta: "Pessoal" | "Empresa";
   tipo: "Pessoal" | "Trabalho";
   categoria: string;
   forma_pagamento: "Pix" | "Débito" | "Cartão";
@@ -415,6 +449,7 @@ function emptyCustoForm(
 ): CustoForm {
   return {
     data: date,
+    conta: "Pessoal",
     tipo: "Pessoal",
     categoria: forma === "Cartão" ? "Fatura do cartão" : "Outros",
     forma_pagamento: forma,
@@ -432,6 +467,7 @@ function custoToForm(custo: Custo): CustoForm {
 
   return {
     data: custo.data || localTodayDate(),
+    conta: ladoDoCusto(custo),
     tipo: custo.tipo === "Trabalho" ? "Trabalho" : "Pessoal",
     categoria:
       custo.categoria || (forma === "Cartão" ? "Fatura do cartão" : "Outros"),
@@ -761,6 +797,68 @@ export default function FinanceiroJeanNovaes() {
           `${b.data}${b.created_at || ""}`.localeCompare(`${a.data}${a.created_at || ""}`),
         )[0] || null;
 
+    let saldoCalculado: number | null = null;
+    if (saldoInformado) {
+      const base = saldoInformado;
+      const horaBase = horaDe(base.created_at);
+      const depois = (data: string, criado?: string | null) =>
+        data > base.data || (data === base.data && horaDe(criado) > horaBase);
+      let valor = Number(base.valor || 0);
+      if (lado === "Empresa") {
+        trabalhos.forEach((trabalho) => {
+          if (trabalho.recebido && trabalho.recebido_em && trabalho.recebido_em > base.data) {
+            valor += valorRecebido(trabalho);
+          }
+        });
+      }
+      movimentos.forEach((movimento) => {
+        if (movimento.tipo === "saldo" || !depois(movimento.data, movimento.created_at)) return;
+        const quanto = Number(movimento.valor || 0);
+        if (movimento.tipo === "retirada") {
+          valor += lado === "Pessoal" ? quanto : -quanto;
+        } else if (movimento.conta === lado) {
+          valor += movimento.tipo === "entrada" ? quanto : -quanto;
+        }
+      });
+      custos.forEach((custo) => {
+        if (custo.forma_pagamento !== "Débito" && custo.forma_pagamento !== "Pix") return;
+        if ((custo.pago_pela === "Pessoal" ? "Pessoal" : "Empresa") !== lado) return;
+        if (!depois(custo.data, custo.created_at)) return;
+        valor -= Number(custo.valor || 0);
+      });
+      saldoCalculado = valor;
+    }
+
+    const ciclo = cicloDoCartao();
+    const comprasCartaoMei = custos
+      .filter((custo) => ehCartaoMei(custo) && custo.data > ciclo.inicio && custo.data <= ciclo.fim)
+      .sort((a, b) => String(b.data).localeCompare(String(a.data)));
+    const pagamentosFatura = movimentos.filter(
+      (movimento) =>
+        movimento.tipo === "pagamento" &&
+        /fatura/i.test(movimento.descricao || "") &&
+        movimento.data > ciclo.inicio,
+    );
+    const assinaturasCartaoMei = fixos.filter(
+      (fixo) =>
+        fixo.ativo !== false &&
+        fixo.forma_pagamento === "Cartão" &&
+        (fixo.observacoes || "").startsWith("Cartão MEI"),
+    );
+    const totalComprasMei = comprasCartaoMei.reduce((sum, custo) => sum + Number(custo.valor || 0), 0);
+    const totalPagoFatura = pagamentosFatura.reduce((sum, movimento) => sum + Number(movimento.valor || 0), 0);
+    const totalAssinaturasMei = assinaturasCartaoMei.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0);
+    const faturaAtual = Math.max(0, totalComprasMei - totalPagoFatura);
+    const cartaoMei = {
+      fechaEm: ciclo.fim,
+      compras: comprasCartaoMei,
+      pagamentos: pagamentosFatura,
+      totalPago: totalPagoFatura,
+      assinaturas: totalAssinaturasMei,
+      fatura: faturaAtual,
+      limiteLivre: LIMITE_CARTAO_MEI - faturaAtual - totalAssinaturasMei,
+    };
+
     const entrou =
       lado === "Empresa"
         ? trabalhosDoMes.reduce(
@@ -840,6 +938,8 @@ export default function FinanceiroJeanNovaes() {
       entradasPessoaisDoMes,
       totalRetiradas,
       saldoInformado,
+      saldoCalculado,
+      cartaoMei,
       fechado,
       entrou,
       saiu,
@@ -877,7 +977,7 @@ export default function FinanceiroJeanNovaes() {
           .reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0),
       },
     };
-  }, [trabalhosDoMes, custosDoMes, freelas, fixos, month, lado, movimentos]);
+  }, [trabalhosDoMes, custosDoMes, freelas, fixos, month, lado, movimentos, custos, trabalhos]);
 
   const devedores = useMemo(() => {
     return trabalhos
@@ -894,7 +994,10 @@ export default function FinanceiroJeanNovaes() {
       savingRef.current = true;
       setSaving(true);
       setErro("");
-      await apiUpdate<Trabalho>("trabalhos", trabalho.id, { recebido: true });
+      await apiUpdate<Trabalho>("trabalhos", trabalho.id, {
+        recebido: true,
+        recebido_em: localTodayDate(),
+      });
       await carregarDados();
     } catch (error) {
       console.error(error);
@@ -1134,10 +1237,15 @@ export default function FinanceiroJeanNovaes() {
         nome: custoForm.nome.trim() || "Custo",
         valor: parseMoney(custoForm.valor),
         tipo: "Pessoal",
+        conta: custoForm.conta,
         categoria: custoForm.categoria,
         forma_pagamento: custoForm.forma_pagamento,
         trabalho_id: null,
-        observacoes: custoForm.observacoes,
+        observacoes:
+          custoForm.forma_pagamento === "Cartão" &&
+          !custoForm.observacoes.startsWith("Cartão MEI")
+            ? `Cartão MEI${custoForm.observacoes ? ` · ${custoForm.observacoes}` : ""}`
+            : custoForm.observacoes,
       };
 
       await apiInsert<Custo>("custos", body);
@@ -1173,6 +1281,7 @@ export default function FinanceiroJeanNovaes() {
         nome: custoForm.nome.trim() || "Custo do trabalho",
         valor: parseMoney(custoForm.valor),
         tipo: "Trabalho",
+        conta: "Empresa",
         categoria: "Custo do trabalho",
         forma_pagamento: custoForm.forma_pagamento,
         trabalho_id: trabalho.id,
@@ -1206,6 +1315,7 @@ export default function FinanceiroJeanNovaes() {
         nome: custoForm.nome.trim() || "Custo",
         valor: parseMoney(custoForm.valor),
         tipo: custoForm.tipo,
+        conta: custoForm.conta,
         categoria: custoForm.categoria,
         forma_pagamento: custoForm.forma_pagamento,
         observacoes: custoForm.observacoes,
@@ -1274,7 +1384,7 @@ export default function FinanceiroJeanNovaes() {
     setCustoTrabalhoAbertoId(null);
     setNovaFaturaAberta(false);
     setNovoCustoAberto((value) => !value);
-    setCustoForm(emptyCustoForm(dataPadrao(), "Pix"));
+    setCustoForm({ ...emptyCustoForm(dataPadrao(), "Débito"), conta: lado });
   }
 
   function abrirNovaFatura() {
@@ -1297,6 +1407,7 @@ export default function FinanceiroJeanNovaes() {
     );
     setCustoForm({
       data: trabalho.data,
+      conta: "Empresa",
       tipo: "Trabalho",
       categoria: "Custo do trabalho",
       forma_pagamento: "Pix",
@@ -2447,7 +2558,11 @@ function CustoFormBox({
     "Assinaturas",
     "Equipamentos",
     "Lazer",
+    "Cigarro",
+    "Contas",
     "Casa",
+    "Carro",
+    "Saúde",
     "Outros",
   ];
 
@@ -2480,6 +2595,33 @@ function CustoFormBox({
           className="bg-[#090f14] border border-white/8 rounded-2xl p-4 outline-none w-full"
         />
       </div>
+
+      {contexto === "geral" && (
+        <div>
+          <label className="text-cyan-100/70 text-sm block mb-2">
+            É gasto de onde?
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            {(["Pessoal", "Empresa"] as const).map((opcao) => (
+              <button
+                type="button"
+                key={opcao}
+                onClick={() => setValue({ ...value, conta: opcao })}
+                aria-pressed={value.conta === opcao}
+                className={`rounded-2xl p-4 font-medium ${
+                  value.conta === opcao
+                    ? opcao === "Empresa"
+                      ? "bg-[#4FB3D9] text-black"
+                      : "bg-[#C9A6F2] text-black"
+                    : "bg-[#090f14] border border-white/8"
+                }`}
+              >
+                {opcao}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {contexto === "geral" && (
         <div>
@@ -2524,15 +2666,15 @@ function CustoFormBox({
           <label className="text-cyan-100/70 text-sm block mb-2">
             Forma de pagamento
           </label>
-          <div className="grid grid-cols-2 gap-3">
-            {(["Pix", "Débito"] as const).map((forma) => (
+          <div className="grid grid-cols-3 gap-3">
+            {(["Pix", "Débito", "Cartão"] as const).map((forma) => (
               <button
                 type="button"
                 key={forma}
                 onClick={() => setValue({ ...value, forma_pagamento: forma })}
                 className={`rounded-2xl p-4 font-medium ${value.forma_pagamento === forma ? "bg-white text-black" : "bg-[#090f14] border border-white/8"}`}
               >
-                {forma}
+                {forma === "Cartão" ? "Crédito" : forma}
               </button>
             ))}
           </div>
@@ -2628,6 +2770,16 @@ type StatsPainel = {
   entradasPessoaisDoMes: Movimento[];
   totalRetiradas: number;
   saldoInformado: Movimento | null;
+  saldoCalculado: number | null;
+  cartaoMei: {
+    fechaEm: string;
+    compras: Custo[];
+    pagamentos: Movimento[];
+    totalPago: number;
+    assinaturas: number;
+    fatura: number;
+    limiteLivre: number;
+  };
   entrou: number;
   saiu: number;
   sobrou: number;
@@ -2806,14 +2958,16 @@ function PainelBlocos({
         }`}
       >
         <span className={`text-xs ${ehEmpresa ? "text-[#9FC3D3]" : "text-[#CDB8EA]"}`}>
-          {ehEmpresa ? "Saldo na conta MEI" : "Saldo na conta pessoal"}
+          {saldo
+            ? ehEmpresa ? "Deveria ter na conta MEI" : "Deveria ter na conta pessoal"
+            : ehEmpresa ? "Saldo na conta MEI" : "Saldo na conta pessoal"}
         </span>
         <span className="text-2xl font-bold tabular-nums">
-          {saldo ? money(saldo.valor) : "—"}
+          {saldo ? money(stats.saldoCalculado ?? saldo.valor) : "—"}
         </span>
         <span className={`text-xs ${ehEmpresa ? "text-[#9FC3D3]" : "text-[#CDB8EA]"}`}>
           {saldo
-            ? `Informado em ${shortDate(saldo.data)}. Confira com o Nubank.`
+            ? `Último saldo que você informou: ${money(saldo.valor)} em ${shortDate(saldo.data)}. Confere com o Nubank?`
             : "Me fala o saldo da conta pra eu anotar aqui."}
         </span>
       </div>
@@ -2852,6 +3006,42 @@ function PainelBlocos({
 
       {ehEmpresa && (
       <>
+      <BlocoAbrir
+        titulo="Cartão do MEI"
+        detalhe={`Fecha dia ${shortDate(stats.cartaoMei.fechaEm)} · limite livre ~${money(stats.cartaoMei.limiteLivre)}`}
+        valor={money(stats.cartaoMei.fatura)}
+        corValor="text-[#C9A6F2]"
+        aberto={aberto === "cartao"}
+        onToggle={() => alternar("cartao")}
+      >
+        {stats.cartaoMei.compras.map((custo) => (
+          <button
+            key={custo.id}
+            onClick={() => onEditCusto(custo)}
+            className="flex items-center gap-3 py-2.5 text-left"
+          >
+            <span className="text-xs text-[#9AA0A8] tabular-nums w-12 shrink-0">{shortDate(custo.data)}</span>
+            <span className="flex-1 min-w-0 truncate">{custo.nome || "Compra"}</span>
+            <span className="tabular-nums font-semibold">{money(custo.valor)}</span>
+          </button>
+        ))}
+        {stats.cartaoMei.totalPago > 0 && (
+          <div className="flex items-center gap-3 py-2.5 text-sm">
+            <span className="flex-1 text-[#7FD1AE]">Já pago desta fatura</span>
+            <span className="tabular-nums text-[#7FD1AE]">− {money(stats.cartaoMei.totalPago)}</span>
+          </div>
+        )}
+        {stats.cartaoMei.assinaturas > 0 && (
+          <div className="flex items-center gap-3 py-2.5 text-sm">
+            <span className="flex-1 text-[#9AA0A8]">Assinaturas que ainda vão cair (Claude, Adobe…)</span>
+            <span className="tabular-nums text-[#9AA0A8]">{money(stats.cartaoMei.assinaturas)}</span>
+          </div>
+        )}
+        {stats.cartaoMei.compras.length === 0 && (
+          <p className="py-3 text-sm text-[#9AA0A8]">Nenhuma compra no cartão do MEI nesta fatura.</p>
+        )}
+      </BlocoAbrir>
+
       <BlocoAbrir
         titulo="Retiradas pra você"
         detalhe="Dinheiro que passou da empresa pro pessoal"
