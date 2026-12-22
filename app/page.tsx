@@ -50,8 +50,30 @@ type Custo = {
   forma_pagamento?: string | null;
   trabalho_id?: string | null;
   observacoes?: string | null;
+  conta?: string | null;
   created_at?: string;
 };
+
+type Lado = "Empresa" | "Pessoal";
+
+type Movimento = {
+  id: string;
+  data: string;
+  tipo: "retirada" | "entrada" | "saldo";
+  conta: Lado;
+  valor: number | null;
+  descricao?: string | null;
+  created_at?: string;
+};
+
+function ladoDoCusto(custo: Custo): Lado {
+  if (custo.conta === "Empresa") return "Empresa";
+  return custo.tipo === "Trabalho" || custo.trabalho_id ? "Empresa" : "Pessoal";
+}
+
+function ladoDoFixo(fixo: CustoFixo): Lado {
+  return fixo.tipo === "Empresa" ? "Empresa" : "Pessoal";
+}
 
 type CustoRascunho = {
   id: string;
@@ -598,6 +620,22 @@ export default function FinanceiroJeanNovaes() {
   const [escolhaAberta, setEscolhaAberta] = useState(false);
   const [devedoresAberto, setDevedoresAberto] = useState(false);
   const [fixosAberto, setFixosAberto] = useState(false);
+  const [movimentos, setMovimentos] = useState<Movimento[]>([]);
+  const [lado, setLadoState] = useState<Lado>("Empresa");
+
+  useEffect(() => {
+    try {
+      const salvo = localStorage.getItem("financeiro-jean-lado");
+      if (salvo === "Empresa" || salvo === "Pessoal") setLadoState(salvo);
+    } catch {}
+  }, []);
+
+  function setLado(novo: Lado) {
+    setLadoState(novo);
+    try {
+      localStorage.setItem("financeiro-jean-lado", novo);
+    } catch {}
+  }
 
   const [loading, setLoading] = useState(true);
   const [logado, setLogado] = useState<boolean | null>(null);
@@ -625,18 +663,20 @@ export default function FinanceiroJeanNovaes() {
       setErro("");
       setLoading(true);
 
-      const [trabalhosData, freelasData, custosData, fixosData] =
+      const [trabalhosData, freelasData, custosData, fixosData, movimentosData] =
         await Promise.all([
           apiGet<Trabalho>("trabalhos"),
           apiGetFreelas(),
           apiGet<Custo>("custos"),
           apiGetPorCriacao<CustoFixo>("custos_fixos").catch(() => []),
+          apiGet<Movimento>("movimentos").catch(() => [] as Movimento[]),
         ]);
 
       setTrabalhos(trabalhosData);
       setFreelas(freelasData);
       setCustos(custosData);
       setFixos(fixosData);
+      setMovimentos(movimentosData);
 
       if (mes) setMonth(mes);
     } catch (error) {
@@ -671,9 +711,9 @@ export default function FinanceiroJeanNovaes() {
 
   const custosDoMes = useMemo(() => {
     return custos
-      .filter((item) => getMonthKey(item.data) === month)
+      .filter((item) => getMonthKey(item.data) === month && ladoDoCusto(item) === lado)
       .sort((a, b) => String(a.data).localeCompare(String(b.data)));
-  }, [custos, month]);
+  }, [custos, month, lado]);
 
   const faturasDoMes = useMemo(() => {
     return custosDoMes.filter(
@@ -697,10 +737,37 @@ export default function FinanceiroJeanNovaes() {
       0,
     );
 
-    const entrou = trabalhosDoMes.reduce(
-      (sum, trabalho) => sum + valorRecebido(trabalho),
+    const movimentosDoMes = movimentos.filter(
+      (movimento) => getMonthKey(movimento.data) === month,
+    );
+    const retiradasDoMes = movimentosDoMes.filter(
+      (movimento) => movimento.tipo === "retirada",
+    );
+    const entradasPessoaisDoMes = movimentosDoMes.filter(
+      (movimento) => movimento.tipo === "entrada" && movimento.conta === lado,
+    );
+    const totalRetiradas = retiradasDoMes.reduce(
+      (sum, movimento) => sum + Number(movimento.valor || 0),
       0,
     );
+    const totalEntradasExtras = entradasPessoaisDoMes.reduce(
+      (sum, movimento) => sum + Number(movimento.valor || 0),
+      0,
+    );
+    const saldoInformado =
+      [...movimentos]
+        .filter((movimento) => movimento.tipo === "saldo" && movimento.conta === lado)
+        .sort((a, b) =>
+          `${b.data}${b.created_at || ""}`.localeCompare(`${a.data}${a.created_at || ""}`),
+        )[0] || null;
+
+    const entrou =
+      lado === "Empresa"
+        ? trabalhosDoMes.reduce(
+            (sum, trabalho) => sum + valorRecebido(trabalho),
+            0,
+          ) + totalEntradasExtras
+        : totalRetiradas + totalEntradasExtras;
 
     const custosLancados = custosDoMes.reduce(
       (sum, custo) => sum + Number(custo.valor || 0),
@@ -713,6 +780,7 @@ export default function FinanceiroJeanNovaes() {
     const freelasPagosNovos = freelas
       .filter(
         (freela) =>
+          lado === "Empresa" &&
           idsTrabalhosDoMes.has(freela.trabalho_id) && Boolean(freela.pago),
       )
       .reduce((sum, freela) => sum + Number(freela.valor || 0), 0);
@@ -723,12 +791,15 @@ export default function FinanceiroJeanNovaes() {
     const freelasPagosAntigos = trabalhosDoMes
       .filter(
         (trabalho) =>
+          lado === "Empresa" &&
           !trabalhosComFreelasNovos.has(trabalho.id) &&
           Boolean(trabalho.freela_pago),
       )
       .reduce((sum, trabalho) => sum + Number(trabalho.freela_valor || 0), 0);
 
-    const fixosDoMes = fixos.filter((fixo) => fixoValeNoMes(fixo, month));
+    const fixosDoMes = fixos.filter(
+      (fixo) => fixoValeNoMes(fixo, month) && ladoDoFixo(fixo) === lado,
+    );
     const totalFixos = fixosDoMes.reduce(
       (sum, fixo) => sum + Number(fixo.valor || 0),
       0,
@@ -764,6 +835,11 @@ export default function FinanceiroJeanNovaes() {
       .sort((a, b) => b.valor - a.valor);
 
     return {
+      lado,
+      retiradasDoMes,
+      entradasPessoaisDoMes,
+      totalRetiradas,
+      saldoInformado,
       fechado,
       entrou,
       saiu,
@@ -801,7 +877,7 @@ export default function FinanceiroJeanNovaes() {
           .reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0),
       },
     };
-  }, [trabalhosDoMes, custosDoMes, freelas, fixos, month]);
+  }, [trabalhosDoMes, custosDoMes, freelas, fixos, month, lado, movimentos]);
 
   const devedores = useMemo(() => {
     return trabalhos
@@ -1304,6 +1380,10 @@ export default function FinanceiroJeanNovaes() {
             <div className="bg-red-500/10 border border-red-500/30 text-red-200 rounded-2xl p-4">
               {erro}
             </div>
+          )}
+
+          {activeTab !== "Trabalhos" && (
+            <SeletorLado lado={lado} setLado={setLado} />
           )}
 
           {activeTab === "Dashboard" && (
@@ -2543,6 +2623,11 @@ function nomeDoMes(monthKey: string) {
 }
 
 type StatsPainel = {
+  lado: Lado;
+  retiradasDoMes: Movimento[];
+  entradasPessoaisDoMes: Movimento[];
+  totalRetiradas: number;
+  saldoInformado: Movimento | null;
   entrou: number;
   saiu: number;
   sobrou: number;
@@ -2634,6 +2719,39 @@ function BlocoAbrir({
   );
 }
 
+function SeletorLado({
+  lado,
+  setLado,
+}: {
+  lado: Lado;
+  setLado: (lado: Lado) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Escolher Pessoal ou Empresa"
+      className="grid grid-cols-2 bg-[#181B20] border border-[#2A2F36] rounded-2xl p-1 max-w-xl mx-auto md:max-w-3xl w-full"
+    >
+      {(["Pessoal", "Empresa"] as Lado[]).map((opcao) => {
+        const ativo = lado === opcao;
+        const cor = opcao === "Empresa" ? "bg-[#4FB3D9]" : "bg-[#C9A6F2]";
+        return (
+          <button
+            key={opcao}
+            onClick={() => setLado(opcao)}
+            aria-pressed={ativo}
+            className={`h-11 rounded-xl text-[15px] font-semibold transition ${
+              ativo ? `${cor} text-[#0F1114]` : "text-[#9AA0A8]"
+            }`}
+          >
+            {opcao}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function PainelBlocos({
   month,
   setMonth,
@@ -2666,6 +2784,8 @@ function PainelBlocos({
   const [aberto, setAberto] = useState<string | null>(null);
   const alternar = (nome: string) => setAberto(aberto === nome ? null : nome);
   const sobrouNegativo = stats.sobrou < 0;
+  const ehEmpresa = stats.lado === "Empresa";
+  const saldo = stats.saldoInformado;
   const mesMinusculo = nomeDoMes(month).split(" ")[0].toLowerCase();
   const totalTrabalhos = trabalhosDoMes.reduce(
     (sum, trabalho) => sum + Number(trabalho.valor_cobrado || 0),
@@ -2680,10 +2800,30 @@ function PainelBlocos({
     <div className="space-y-3 max-w-xl mx-auto md:max-w-3xl">
       <CabecalhoMes month={month} setMonth={setMonth} />
 
+      <div
+        className={`rounded-[22px] p-4 flex flex-col gap-1 border ${
+          ehEmpresa ? "bg-[#16242B] border-[#23404D]" : "bg-[#221C2B] border-[#3D3150]"
+        }`}
+      >
+        <span className={`text-xs ${ehEmpresa ? "text-[#9FC3D3]" : "text-[#CDB8EA]"}`}>
+          {ehEmpresa ? "Saldo na conta MEI" : "Saldo na conta pessoal"}
+        </span>
+        <span className="text-2xl font-bold tabular-nums">
+          {saldo ? money(saldo.valor) : "—"}
+        </span>
+        <span className={`text-xs ${ehEmpresa ? "text-[#9FC3D3]" : "text-[#CDB8EA]"}`}>
+          {saldo
+            ? `Informado em ${shortDate(saldo.data)}. Confira com o Nubank.`
+            : "Me fala o saldo da conta pra eu anotar aqui."}
+        </span>
+      </div>
+
       <div className="grid grid-cols-3 gap-2">
         <div className="bg-[#F2F1EE] text-[#0F1114] rounded-[20px] p-3 flex flex-col gap-1 min-w-0">
           <span className="text-xs font-medium text-[#4A4F57]">
-            {sobrouNegativo ? "Faltou" : "Sobrou"}
+            {ehEmpresa
+              ? sobrouNegativo ? "Prejuízo" : "Lucro"
+              : sobrouNegativo ? "Faltou" : "Sobrou"}
           </span>
           <span className={`text-base sm:text-xl font-bold tabular-nums truncate ${sobrouNegativo ? "text-[#B4541A]" : ""}`}>
             {moneyCurto(Math.abs(stats.sobrou))}
@@ -2694,10 +2834,34 @@ function PainelBlocos({
           <span className="text-base sm:text-xl font-bold tabular-nums truncate">{moneyCurto(stats.entrou)}</span>
         </div>
         <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[20px] p-3 flex flex-col gap-1 min-w-0">
-          <span className="text-xs text-[#D8B49A]">Gastei</span>
+          <span className="text-xs text-[#D8B49A]">{ehEmpresa ? "Custos" : "Gastei"}</span>
           <span className="text-base sm:text-xl font-bold tabular-nums truncate">{moneyCurto(stats.saiu)}</span>
         </div>
       </div>
+
+      {ehEmpresa && (
+      <>
+      <BlocoAbrir
+        titulo="Retiradas pra você"
+        detalhe="Dinheiro que passou da empresa pro pessoal"
+        valor={money(stats.totalRetiradas)}
+        corValor="text-[#C9A6F2]"
+        aberto={aberto === "retiradas"}
+        onToggle={() => alternar("retiradas")}
+      >
+        {stats.retiradasDoMes.map((movimento) => (
+          <div key={movimento.id} className="flex items-center gap-3 py-2.5">
+            <span className="flex flex-col flex-1 min-w-0">
+              <span className="font-medium truncate">{movimento.descricao || "Retirada"}</span>
+              <span className="text-xs text-[#9AA0A8]">{shortDate(movimento.data)}</span>
+            </span>
+            <span className="tabular-nums font-semibold">{money(movimento.valor)}</span>
+          </div>
+        ))}
+        {stats.retiradasDoMes.length === 0 && (
+          <p className="py-3 text-sm text-[#9AA0A8]">Nenhuma retirada neste mês.</p>
+        )}
+      </BlocoAbrir>
 
       <BlocoAbrir
         titulo="Quem me deve"
@@ -2776,6 +2940,38 @@ function PainelBlocos({
           <p className="py-3 text-sm text-[#9AA0A8]">Nenhum trabalho neste mês.</p>
         )}
       </BlocoAbrir>
+      </>
+      )}
+
+      {!ehEmpresa && (
+        <BlocoAbrir
+          titulo={`Entrou em ${mesMinusculo}`}
+          detalhe="Retiradas da empresa e outras entradas"
+          valor={money(stats.entrou)}
+          corValor="text-[#7FD1AE]"
+          aberto={aberto === "entradas"}
+          onToggle={() => alternar("entradas")}
+        >
+          {[...stats.retiradasDoMes, ...stats.entradasPessoaisDoMes].map((movimento) => (
+            <div key={movimento.id} className="flex items-center gap-3 py-2.5">
+              <span className="flex flex-col flex-1 min-w-0">
+                <span className="font-medium truncate">
+                  {movimento.descricao ||
+                    (movimento.tipo === "retirada" ? "Retirada da empresa" : "Entrada")}
+                </span>
+                <span className="text-xs text-[#9AA0A8]">
+                  {shortDate(movimento.data)} ·{" "}
+                  {movimento.tipo === "retirada" ? "Da empresa" : "Outra entrada"}
+                </span>
+              </span>
+              <span className="tabular-nums font-semibold">{money(movimento.valor)}</span>
+            </div>
+          ))}
+          {stats.retiradasDoMes.length + stats.entradasPessoaisDoMes.length === 0 && (
+            <p className="py-3 text-sm text-[#9AA0A8]">Nada entrou no pessoal neste mês.</p>
+          )}
+        </BlocoAbrir>
+      )}
 
       <BlocoAbrir
         titulo={`Gastos de ${mesMinusculo}`}
