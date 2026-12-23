@@ -58,6 +58,30 @@ type Custo = {
 
 type Lado = "Empresa" | "Pessoal";
 
+type FiltroGastos = "Tudo" | Lado;
+
+type ContaPaga = {
+  id: string;
+  fixo_id: string;
+  mes: string;
+  valor: number | null;
+  pago_em: string;
+};
+
+// Uma linha da lista de gastos: gasto lançado, conta fixa paga ou freela pago.
+type Saida = {
+  id: string;
+  data: string;
+  nome: string;
+  detalhe: string;
+  observacoes?: string | null;
+  trabalho_id?: string | null;
+  valor: number;
+  lado: Lado;
+  categoria: string;
+  custo?: Custo;
+};
+
 type Aba = "Início" | "Trabalhos" | "Gastos" | "Contas";
 
 type Financiamento = {
@@ -74,7 +98,7 @@ type Financiamento = {
 type Movimento = {
   id: string;
   data: string;
-  tipo: "retirada" | "entrada" | "saldo" | "pagamento";
+  tipo: "retirada" | "entrada" | "saldo" | "pagamento" | "recebimento" | "freela";
   conta: Lado;
   valor: number | null;
   descricao?: string | null;
@@ -527,13 +551,6 @@ async function apiGetPorCriacao<T>(table: string): Promise<T[]> {
   return response.json();
 }
 
-function valorRecebido(trabalho: Trabalho) {
-  if (trabalho.recebido) return Number(trabalho.valor_cobrado || 0);
-  return Math.min(
-    Number(trabalho.valor_recebido || 0),
-    Number(trabalho.valor_cobrado || 0),
-  );
-}
 
 function valorFaltando(trabalho: Trabalho) {
   if (trabalho.recebido) return 0;
@@ -636,24 +653,8 @@ export default function FinanceiroJeanNovaes() {
   const [escolhaAberta, setEscolhaAberta] = useState(false);
   const [movimentos, setMovimentos] = useState<Movimento[]>([]);
   const [financiamentos, setFinanciamentos] = useState<Financiamento[]>([]);
-  const [lado, setLadoState] = useState<Lado>("Empresa");
-
-  useEffect(() => {
-    try {
-      const salvo = localStorage.getItem("financeiro-jean-lado");
-      if (salvo === "Empresa" || salvo === "Pessoal") setLadoState(salvo);
-    } catch {}
-  }, []);
-
-  function setLado(novo: Lado) {
-    setLadoState(novo);
-    if (novo === "Pessoal") {
-      setActiveTab((atual) => (atual === "Trabalhos" ? "Início" : atual));
-    }
-    try {
-      localStorage.setItem("financeiro-jean-lado", novo);
-    } catch {}
-  }
+  const [contasPagas, setContasPagas] = useState<ContaPaga[]>([]);
+  const [filtro, setFiltro] = useState<FiltroGastos>("Tudo");
 
   const [loading, setLoading] = useState(true);
   const [logado, setLogado] = useState<boolean | null>(null);
@@ -681,7 +682,7 @@ export default function FinanceiroJeanNovaes() {
       setErro("");
       setLoading(true);
 
-      const [trabalhosData, freelasData, custosData, fixosData, movimentosData, financiamentosData] =
+      const [trabalhosData, freelasData, custosData, fixosData, movimentosData, financiamentosData, contasPagasData] =
         await Promise.all([
           apiGet<Trabalho>("trabalhos"),
           apiGetFreelas(),
@@ -689,6 +690,7 @@ export default function FinanceiroJeanNovaes() {
           apiGetPorCriacao<CustoFixo>("custos_fixos").catch(() => []),
           apiGet<Movimento>("movimentos").catch(() => [] as Movimento[]),
           apiGetPorCriacao<Financiamento>("financiamentos").catch(() => [] as Financiamento[]),
+          apiGetPorCriacao<ContaPaga>("contas_pagas"),
         ]);
 
       setTrabalhos(trabalhosData);
@@ -697,6 +699,7 @@ export default function FinanceiroJeanNovaes() {
       setFixos(fixosData);
       setMovimentos(movimentosData);
       setFinanciamentos(financiamentosData);
+      setContasPagas(contasPagasData);
 
       if (mes) setMonth(mes);
     } catch (error) {
@@ -729,155 +732,96 @@ export default function FinanceiroJeanNovaes() {
       .sort((a, b) => String(a.data).localeCompare(String(b.data)));
   }, [trabalhos, month]);
 
-  const custosDoMes = useMemo(() => {
-    return custos
-      .filter((item) => getMonthKey(item.data) === month && ladoDoCusto(item) === lado)
-      .sort((a, b) => String(a.data).localeCompare(String(b.data)));
-  }, [custos, month, lado]);
-
-  const faturasDoMes = useMemo(() => {
-    return custosDoMes.filter(
-      (item) =>
-        item.forma_pagamento === "Cartão" ||
-        item.categoria === "Fatura do cartão",
-    );
-  }, [custosDoMes]);
-
-  const despesasDoMes = useMemo(() => {
-    return custosDoMes.filter(
-      (item) =>
-        item.forma_pagamento !== "Cartão" &&
-        item.categoria !== "Fatura do cartão",
-    );
-  }, [custosDoMes]);
-
   const stats = useMemo(() => {
-    const fechado = trabalhosDoMes.reduce(
-      (sum, trabalho) => sum + Number(trabalho.valor_cobrado || 0),
-      0,
-    );
+    // Entrou: o que caiu neste mês, mesmo que o trabalho seja de outro mês.
+    const entrou = movimentos
+      .filter(
+        (movimento) =>
+          (movimento.tipo === "recebimento" || movimento.tipo === "entrada") &&
+          getMonthKey(movimento.data) === month,
+      )
+      .reduce((sum, movimento) => sum + Number(movimento.valor || 0), 0);
 
-    const movimentosDoMes = movimentos.filter(
-      (movimento) => getMonthKey(movimento.data) === month,
+    const saidas: Saida[] = custos
+      .filter((custo) => getMonthKey(custo.data) === month)
+      .map((custo) => ({
+        id: custo.id,
+        data: custo.data,
+        nome: custo.nome || "Gasto",
+        detalhe: nomeFormaPagamento(custo.forma_pagamento),
+        observacoes: custo.observacoes,
+        trabalho_id: custo.trabalho_id,
+        valor: Number(custo.valor || 0),
+        lado: ladoDoCusto(custo),
+        categoria: categoriaDoCusto(custo),
+        custo,
+      }));
+
+    // Conta fixa só conta depois do "Paguei", no mês em que foi paga.
+    contasPagas
+      .filter((paga) => getMonthKey(paga.pago_em) === month)
+      .forEach((paga) => {
+        const fixo = fixos.find((item) => item.id === paga.fixo_id);
+        if (!fixo) return;
+        saidas.push({
+          id: paga.id,
+          data: paga.pago_em,
+          nome:
+            paga.mes === month
+              ? fixo.nome || "Conta"
+              : `${fixo.nome || "Conta"} (${nomeDoMes(paga.mes).toLowerCase()})`,
+          detalhe: "Conta fixa",
+          valor: Number(paga.valor || 0),
+          lado: ladoDoFixo(fixo),
+          categoria: fixo.categoria || "Contas",
+        });
+      });
+
+    const freelasPagos = movimentos.filter(
+      (movimento) => movimento.tipo === "freela" && getMonthKey(movimento.data) === month,
     );
-    const entradasPessoaisDoMes = movimentosDoMes.filter(
-      (movimento) => movimento.tipo === "entrada" && movimento.conta === lado,
-    );
-    const totalEntradasExtras = entradasPessoaisDoMes.reduce(
+    const totalFreelas = freelasPagos.reduce(
       (sum, movimento) => sum + Number(movimento.valor || 0),
       0,
     );
-    const entrou =
-      lado === "Empresa"
-        ? trabalhosDoMes.reduce(
-            (sum, trabalho) => sum + valorRecebido(trabalho),
-            0,
-          ) + totalEntradasExtras
-        : totalEntradasExtras;
+    if (Math.abs(totalFreelas) > 0.004) {
+      saidas.push({
+        id: "freelas",
+        data: freelasPagos[freelasPagos.length - 1].data,
+        nome: "Freelas pagos",
+        detalhe: "Freela",
+        valor: totalFreelas,
+        lado: "Empresa",
+        categoria: "Freelas",
+      });
+    }
 
-    const custosLancados = custosDoMes.reduce(
-      (sum, custo) => sum + Number(custo.valor || 0),
-      0,
+    saidas.sort((a, b) =>
+      `${b.data}${b.custo?.created_at || ""}`.localeCompare(`${a.data}${a.custo?.created_at || ""}`),
     );
-    const idsTrabalhosDoMes = new Set(
-      trabalhosDoMes.map((trabalho) => trabalho.id),
-    );
+    const totalDe = (lado: Lado) =>
+      saidas.filter((item) => item.lado === lado).reduce((sum, item) => sum + item.valor, 0);
+    const saiuEmpresa = totalDe("Empresa");
+    const saiuPessoal = totalDe("Pessoal");
 
-    const freelasPagosNovos = freelas
-      .filter(
-        (freela) =>
-          lado === "Empresa" &&
-          idsTrabalhosDoMes.has(freela.trabalho_id) && Boolean(freela.pago),
-      )
-      .reduce((sum, freela) => sum + Number(freela.valor || 0), 0);
-
-    const trabalhosComFreelasNovos = new Set(
-      freelas.map((freela) => freela.trabalho_id),
-    );
-    const freelasPagosAntigos = trabalhosDoMes
-      .filter(
-        (trabalho) =>
-          lado === "Empresa" &&
-          !trabalhosComFreelasNovos.has(trabalho.id) &&
-          Boolean(trabalho.freela_pago),
-      )
-      .reduce((sum, trabalho) => sum + Number(trabalho.freela_valor || 0), 0);
-
-    const fixosDoMes = fixos.filter(
-      (fixo) => fixoValeNoMes(fixo, month) && ladoDoFixo(fixo) === lado,
-    );
-    const totalFixos = fixosDoMes.reduce(
-      (sum, fixo) => sum + Number(fixo.valor || 0),
-      0,
-    );
-
-    const saiu =
-      custosLancados + freelasPagosNovos + freelasPagosAntigos + totalFixos;
-
-    const fatura =
-      custosDoMes
-        .filter((custo) => custo.forma_pagamento === "Cartão")
-        .reduce((sum, custo) => sum + Number(custo.valor || 0), 0) +
-      fixosDoMes
-        .filter((fixo) => fixo.forma_pagamento === "Cartão")
-        .reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0);
-
-    const porCategoria = new Map<string, number>();
-    const somar = (categoria: string, valor: number) => {
-      if (valor > 0) {
-        porCategoria.set(categoria, (porCategoria.get(categoria) || 0) + valor);
-      }
-    };
-    custosDoMes.forEach((custo) =>
-      somar(categoriaDoCusto(custo), Number(custo.valor || 0)),
-    );
-    somar("Freelas", freelasPagosNovos + freelasPagosAntigos);
-
-    const categorias = Array.from(porCategoria.entries())
-      .map(([nome, valor]) => ({ nome, valor }))
-      .sort((a, b) => b.valor - a.valor);
+    const contas = fixos
+      .filter((fixo) => fixoValeNoMes(fixo, month))
+      .map((fixo) => ({
+        fixo,
+        lado: ladoDoFixo(fixo),
+        paga: contasPagas.find((paga) => paga.fixo_id === fixo.id && paga.mes === month) || null,
+      }))
+      .sort((a, b) => a.lado.localeCompare(b.lado));
 
     return {
-      lado,
-      fechado,
       entrou,
-      saiu,
-      sobrou: entrou - saiu,
-      quantidadeTrabalhos: trabalhosDoMes.length,
-      fixosDoMes,
-      totalFixos,
-      freelasPagos: freelasPagosNovos + freelasPagosAntigos,
-      fatura,
-      categorias,
-      comprasCartao: custosDoMes
-        .filter((custo) => custo.forma_pagamento === "Cartão")
-        .sort((a, b) =>
-          `${b.data}${b.created_at || ""}`.localeCompare(`${a.data}${a.created_at || ""}`),
-        ),
-      assinaturasCartao: fixosDoMes.filter(
-        (fixo) => fixo.forma_pagamento === "Cartão",
-      ),
-      gastosDoMes: [...custosDoMes].sort((a, b) =>
-        `${b.data}${b.created_at || ""}`.localeCompare(`${a.data}${a.created_at || ""}`),
-      ),
-      porForma: {
-        credito: fatura,
-        debito: custosDoMes
-          .filter((custo) => custo.forma_pagamento === "Débito")
-          .reduce((sum, custo) => sum + Number(custo.valor || 0), 0),
-        pix: custosDoMes
-          .filter(
-            (custo) =>
-              custo.forma_pagamento !== "Débito" &&
-              custo.forma_pagamento !== "Cartão",
-          )
-          .reduce((sum, custo) => sum + Number(custo.valor || 0), 0),
-        fixosForaCartao: fixosDoMes
-          .filter((fixo) => fixo.forma_pagamento !== "Cartão")
-          .reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0),
-      },
+      saiuEmpresa,
+      saiuPessoal,
+      sobrou: entrou - saiuEmpresa - saiuPessoal,
+      saidas,
+      contas,
     };
-  }, [trabalhosDoMes, custosDoMes, freelas, fixos, month, lado, movimentos]);
+  }, [custos, contasPagas, fixos, movimentos, month]);
 
   const devedores = useMemo(() => {
     return trabalhos
@@ -902,6 +846,32 @@ export default function FinanceiroJeanNovaes() {
     } catch (error) {
       console.error(error);
       setErro("Não consegui marcar como recebido.");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
+  async function alternarContaPaga(fixo: CustoFixo, paga: ContaPaga | null) {
+    if (savingRef.current) return;
+    try {
+      savingRef.current = true;
+      setSaving(true);
+      setErro("");
+      if (paga) {
+        await apiDelete("contas_pagas", paga.id);
+      } else {
+        await apiInsert<ContaPaga>("contas_pagas", {
+          fixo_id: fixo.id,
+          mes: month,
+          valor: Number(fixo.valor || 0),
+          pago_em: localTodayDate(),
+        });
+      }
+      await carregarDados();
+    } catch (error) {
+      console.error(error);
+      setErro("Não consegui marcar a conta.");
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -1284,7 +1254,7 @@ export default function FinanceiroJeanNovaes() {
     setCustoTrabalhoAbertoId(null);
     setNovaFaturaAberta(false);
     setNovoCustoAberto((value) => !value);
-    setCustoForm({ ...emptyCustoForm(dataPadrao(), "Débito"), conta: lado });
+    setCustoForm({ ...emptyCustoForm(dataPadrao(), "Débito"), conta: filtro === "Empresa" ? "Empresa" : "Pessoal" });
   }
 
   function abrirNovaFatura() {
@@ -1317,10 +1287,7 @@ export default function FinanceiroJeanNovaes() {
     });
   }
 
-  const navItems: Aba[] =
-    lado === "Empresa"
-      ? ["Início", "Trabalhos", "Gastos", "Contas"]
-      : ["Início", "Gastos", "Contas"];
+  const navItems: Aba[] = ["Início", "Trabalhos", "Gastos", "Contas"];
   const navIcons: Record<Aba, string> = {
     Início: "⌂",
     Trabalhos: "▣",
@@ -1337,7 +1304,7 @@ export default function FinanceiroJeanNovaes() {
   }
 
   return (
-    <main className="min-h-screen bg-[#070b0f] text-white pb-28 md:pb-8 md:flex selection:bg-cyan-300 selection:text-slate-950">
+    <main className="min-h-screen bg-[#070b0f] text-white pb-44 md:pb-28 md:flex selection:bg-cyan-300 selection:text-slate-950">
       <aside className="hidden md:flex w-72 border-r border-white/8 p-6 flex-col gap-3 sticky top-0 h-screen bg-[#0b1015]">
         <div className="mb-6">
           <p className="text-cyan-100/50 text-xs uppercase tracking-[0.2em]">
@@ -1387,8 +1354,6 @@ export default function FinanceiroJeanNovaes() {
             </div>
           )}
 
-          <SeletorLado lado={lado} setLado={setLado} />
-
           <PainelAbas
             aba={activeTab}
             month={month}
@@ -1404,6 +1369,14 @@ export default function FinanceiroJeanNovaes() {
             onEditCusto={abrirEdicaoCusto}
             saving={saving}
             financiamentos={financiamentos}
+            filtro={filtro}
+            setFiltro={setFiltro}
+            onVerSaidas={(lado) => {
+              setFiltro(lado);
+              setActiveTab("Gastos");
+              window.scrollTo(0, 0);
+            }}
+            onPaguei={alternarContaPaga}
           />
 
           {novoTrabalhoAberto && (
@@ -1502,9 +1475,7 @@ export default function FinanceiroJeanNovaes() {
                 contexto={
                   custoForm.tipo === "Trabalho"
                     ? "trabalho"
-                    : custoForm.forma_pagamento === "Cartão"
-                      ? "fatura"
-                      : "geral"
+                    : "geral"
                 }
               />
             </Modal>
@@ -2626,20 +2597,15 @@ function nomeDoMes(monthKey: string) {
     : `${capitalizado} ${year}`;
 }
 
+type ContaDoMes = { fixo: CustoFixo; lado: Lado; paga: ContaPaga | null };
+
 type StatsPainel = {
-  lado: Lado;
   entrou: number;
-  saiu: number;
+  saiuEmpresa: number;
+  saiuPessoal: number;
   sobrou: number;
-  fixosDoMes: CustoFixo[];
-  totalFixos: number;
-  freelasPagos: number;
-  fatura: number;
-  categorias: { nome: string; valor: number }[];
-  comprasCartao: Custo[];
-  assinaturasCartao: CustoFixo[];
-  gastosDoMes: Custo[];
-  porForma: { credito: number; debito: number; pix: number; fixosForaCartao: number };
+  saidas: Saida[];
+  contas: ContaDoMes[];
 };
 
 function nomeFormaPagamento(forma?: string | null) {
@@ -2720,36 +2686,15 @@ function BlocoAbrir({
   );
 }
 
-function SeletorLado({
-  lado,
-  setLado,
-}: {
-  lado: Lado;
-  setLado: (lado: Lado) => void;
-}) {
+function Etiqueta({ lado }: { lado: Lado }) {
   return (
-    <div
-      role="group"
-      aria-label="Escolher Pessoal ou Empresa"
-      className="grid grid-cols-2 bg-[#181B20] border border-[#2A2F36] rounded-2xl p-1 max-w-xl mx-auto md:max-w-3xl w-full"
+    <span
+      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+        lado === "Empresa" ? "bg-[#23404D] text-[#8FD0EA]" : "bg-[#3D3150] text-[#D9C2F7]"
+      }`}
     >
-      {(["Pessoal", "Empresa"] as Lado[]).map((opcao) => {
-        const ativo = lado === opcao;
-        const cor = opcao === "Empresa" ? "bg-[#4FB3D9]" : "bg-[#C9A6F2]";
-        return (
-          <button
-            key={opcao}
-            onClick={() => setLado(opcao)}
-            aria-pressed={ativo}
-            className={`h-11 rounded-xl text-[15px] font-semibold transition ${
-              ativo ? `${cor} text-[#0F1114]` : "text-[#9AA0A8]"
-            }`}
-          >
-            {opcao}
-          </button>
-        );
-      })}
-    </div>
+      {lado}
+    </span>
   );
 }
 
@@ -2780,6 +2725,10 @@ function PainelAbas({
   onEditCusto,
   saving,
   financiamentos,
+  filtro,
+  setFiltro,
+  onVerSaidas,
+  onPaguei,
 }: {
   aba: Aba;
   month: string;
@@ -2795,42 +2744,61 @@ function PainelAbas({
   onEditCusto: (custo: Custo) => void;
   saving: boolean;
   financiamentos: Financiamento[];
+  filtro: FiltroGastos;
+  setFiltro: (filtro: FiltroGastos) => void;
+  onVerSaidas: (lado: Lado) => void;
+  onPaguei: (fixo: CustoFixo, paga: ContaPaga | null) => void;
 }) {
   const [aberto, setAberto] = useState<string | null>(null);
   const [verCategorias, setVerCategorias] = useState(false);
   const alternar = (nome: string) => setAberto(aberto === nome ? null : nome);
-  const ehEmpresa = stats.lado === "Empresa";
   const faltou = stats.sobrou < 0;
   const totalTrabalhos = trabalhosDoMes.reduce(
     (sum, trabalho) => sum + Number(trabalho.valor_cobrado || 0),
     0,
   );
-  const totalGastos =
-    stats.gastosDoMes.reduce((sum, custo) => sum + Number(custo.valor || 0), 0) +
-    stats.freelasPagos;
+  const saidas = stats.saidas.filter((item) => filtro === "Tudo" || item.lado === filtro);
+  const totalSaidas = saidas.reduce((sum, item) => sum + item.valor, 0);
+  const faltaPagar = stats.contas
+    .filter((conta) => !conta.paga)
+    .reduce((sum, conta) => sum + Number(conta.fixo.valor || 0), 0);
+  const parte = (valor: number) =>
+    `${(Math.max(0, valor) / Math.max(stats.entrou, stats.saiuEmpresa + stats.saiuPessoal, 1)) * 100}%`;
 
   return (
     <div className="space-y-3 max-w-xl mx-auto md:max-w-3xl">
       <CabecalhoMes month={month} setMonth={setMonth} />
 
-      {aba === "Início" && ehEmpresa && (
+      {aba === "Início" && (
         <>
-          <div className="bg-[#F2F1EE] text-[#0F1114] rounded-[22px] p-6 flex flex-col gap-1">
+          <div className="bg-[#F2F1EE] text-[#0F1114] rounded-[22px] p-5 flex flex-col gap-1">
             <span className="text-sm font-medium text-[#4A4F57]">{faltou ? "Faltou" : "Sobrou"}</span>
             <span className={`text-4xl font-bold tabular-nums ${faltou ? "text-[#B4541A]" : ""}`}>
               {money(Math.abs(stats.sobrou))}
             </span>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-[#16242B] border border-[#23404D] rounded-[22px] p-4 flex flex-col gap-1 min-w-0">
-              <span className="text-sm text-[#9FC3D3]">Entrou</span>
-              <span className="text-xl sm:text-2xl font-bold tabular-nums">{money(stats.entrou)}</span>
-            </div>
-            <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[22px] p-4 flex flex-col gap-1 min-w-0">
-              <span className="text-sm text-[#D8B49A]">Saiu</span>
-              <span className="text-xl sm:text-2xl font-bold tabular-nums">{money(stats.saiu)}</span>
+            <div className="mt-3 flex h-2.5 rounded-full overflow-hidden bg-[#D5D3CC]" aria-hidden="true">
+              <div className="bg-[#4FB3D9]" style={{ width: parte(stats.saiuEmpresa) }} />
+              <div className="bg-[#A77BE0]" style={{ width: parte(stats.saiuPessoal) }} />
             </div>
           </div>
+          <div className="bg-[#16261F] border border-[#25463A] rounded-[22px] px-4 py-3.5 flex items-center justify-between gap-3">
+            <span className="text-[#9FD9C0]">Entrou</span>
+            <span className="text-xl font-bold tabular-nums">{money(stats.entrou)}</span>
+          </div>
+          <button
+            onClick={() => onVerSaidas("Empresa")}
+            className="w-full bg-[#16242B] border border-[#23404D] rounded-[22px] px-4 py-3.5 flex items-center justify-between gap-3 text-left"
+          >
+            <span className="text-[#8FD0EA]">Saiu da empresa</span>
+            <span className="text-xl font-bold tabular-nums">{money(stats.saiuEmpresa)}</span>
+          </button>
+          <button
+            onClick={() => onVerSaidas("Pessoal")}
+            className="w-full bg-[#221C2B] border border-[#3D3150] rounded-[22px] px-4 py-3.5 flex items-center justify-between gap-3 text-left"
+          >
+            <span className="text-[#D9C2F7]">Saiu do pessoal</span>
+            <span className="text-xl font-bold tabular-nums">{money(stats.saiuPessoal)}</span>
+          </button>
           <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] px-4 py-1 flex flex-col divide-y divide-[#22262C]">
             <div className="flex items-center justify-between gap-3 py-3">
               <span className="font-semibold">Quem me deve</span>
@@ -2867,13 +2835,6 @@ function PainelAbas({
         )}
           </div>
         </>
-      )}
-
-      {aba === "Início" && !ehEmpresa && (
-        <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[22px] p-6 flex flex-col gap-1">
-          <span className="text-sm text-[#D8B49A]">Gastei</span>
-          <span className="text-4xl font-bold tabular-nums">{money(stats.saiu)}</span>
-        </div>
       )}
 
       {aba === "Trabalhos" && (
@@ -2922,7 +2883,27 @@ function PainelAbas({
 
       {aba === "Gastos" && (
         <>
-          <TotalDaAba titulo="Gastos" valor={money(totalGastos)} />
+          <TotalDaAba titulo="Gastos" valor={money(totalSaidas)} />
+          <div role="group" aria-label="Filtrar gastos" className="grid grid-cols-3 gap-2">
+            {(["Tudo", "Empresa", "Pessoal"] as FiltroGastos[]).map((opcao) => (
+              <button
+                key={opcao}
+                onClick={() => setFiltro(opcao)}
+                aria-pressed={filtro === opcao}
+                className={`h-11 rounded-2xl text-sm font-semibold border ${
+                  filtro !== opcao
+                    ? "border-[#2A2F36] text-[#9AA0A8]"
+                    : opcao === "Empresa"
+                      ? "bg-[#4FB3D9] border-[#4FB3D9] text-[#0F1114]"
+                      : opcao === "Pessoal"
+                        ? "bg-[#C9A6F2] border-[#C9A6F2] text-[#0F1114]"
+                        : "bg-[#F2F1EE] border-[#F2F1EE] text-[#0F1114]"
+                }`}
+              >
+                {opcao}
+              </button>
+            ))}
+          </div>
           <div role="group" aria-label="Como ver os gastos" className="grid grid-cols-2 bg-[#181B20] border border-[#2A2F36] rounded-2xl p-1">
             {[
               { nome: "Lista", ativo: !verCategorias, abrir: false },
@@ -2939,31 +2920,29 @@ function PainelAbas({
             ))}
           </div>
           {verCategorias ? (
-            <Graficos month={month} stats={stats} trabalhos={trabalhos} onEditCusto={onEditCusto} />
+            <Graficos month={month} saidas={saidas} trabalhos={trabalhos} onEditCusto={onEditCusto} />
           ) : (
             <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] px-4 py-1 flex flex-col divide-y divide-[#22262C]">
-              {stats.freelasPagos > 0 && (
-                <div className="flex items-center gap-3 py-2.5">
-                  <span className="font-medium flex-1">Freelas pagos</span>
-                  <span className="tabular-nums font-semibold">{money(stats.freelasPagos)}</span>
-                </div>
-              )}
-        {stats.gastosDoMes.map((custo) => (
-          <button
-            key={custo.id}
-            onClick={() => onEditCusto(custo)}
-            className="flex items-center gap-3 py-2.5 text-left"
-          >
-            <span className="flex flex-col flex-1 min-w-0">
-              <span className="font-medium truncate">{custo.nome}</span>
-              <span className="text-xs text-[#9AA0A8] truncate">
-                {shortDate(custo.data)} · {categoriaDoCusto(custo)} · {nomeFormaPagamento(custo.forma_pagamento)}
-              </span>
-            </span>
-            <span className="tabular-nums font-semibold">{money(custo.valor)}</span>
-          </button>
-        ))}
-              {totalGastos === 0 && (
+              {saidas.map((item) => (
+                <button
+                  key={item.id}
+                  disabled={!item.custo}
+                  onClick={() => item.custo && onEditCusto(item.custo)}
+                  className="flex items-center gap-3 py-2.5 text-left disabled:cursor-default"
+                >
+                  <span className="flex flex-col flex-1 min-w-0">
+                    <span className="font-medium truncate">{item.nome}</span>
+                    <span className="flex items-center gap-2 mt-0.5">
+                      {filtro === "Tudo" && <Etiqueta lado={item.lado} />}
+                      <span className="text-xs text-[#9AA0A8] truncate">
+                        {shortDate(item.data)} · {item.detalhe}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="tabular-nums font-semibold">{money(item.valor)}</span>
+                </button>
+              ))}
+              {saidas.length === 0 && (
                 <p className="py-3 text-sm text-[#9AA0A8]">Nenhum gasto neste mês.</p>
               )}
             </div>
@@ -2973,19 +2952,37 @@ function PainelAbas({
 
       {aba === "Contas" && (
         <>
-          <TotalDaAba titulo="Contas" detalhe="O que se repete todo mês" valor={money(stats.totalFixos)} />
+          <TotalDaAba
+            titulo="Contas"
+            detalhe={faltaPagar > 0 ? "Falta pagar" : "Tudo pago"}
+            valor={money(faltaPagar)}
+          />
           <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] px-4 py-1 flex flex-col divide-y divide-[#22262C]">
-            {stats.fixosDoMes.map((fixo) => (
+            {stats.contas.map(({ fixo, lado, paga }) => (
               <div key={fixo.id} className="flex items-center gap-3 py-3">
-                <span className="font-medium flex-1">{fixo.nome}</span>
-                <span className="tabular-nums font-semibold">{money(fixo.valor)}</span>
+                <span className="flex flex-col items-start gap-1 flex-1 min-w-0">
+                  <span className="font-medium truncate max-w-full">{fixo.nome}</span>
+                  <Etiqueta lado={lado} />
+                </span>
+                <span className="tabular-nums font-semibold">{money(paga ? paga.valor : fixo.valor)}</span>
+                <button
+                  disabled={saving}
+                  onClick={() => onPaguei(fixo, paga)}
+                  aria-pressed={Boolean(paga)}
+                  aria-label={paga ? `${fixo.nome} pago. Tocar para desfazer` : `Paguei ${fixo.nome}`}
+                  className={`h-9 w-[84px] shrink-0 rounded-full border text-[13px] font-semibold disabled:opacity-50 ${
+                    paga ? "border-transparent bg-[#16261F] text-[#7FD1AE]" : "border-[#4FB3D9] text-[#4FB3D9]"
+                  }`}
+                >
+                  {paga ? "✓ Pago" : "Paguei"}
+                </button>
               </div>
             ))}
-            {stats.fixosDoMes.length === 0 && (
+            {stats.contas.length === 0 && (
               <p className="py-3 text-sm text-[#9AA0A8]">Nenhuma conta neste mês.</p>
             )}
           </div>
-          {ehEmpresa && (
+          {financiamentos.length > 0 && (
             <>
               <p className="px-1 pt-2 text-xs text-[#9AA0A8]">Quanto falta do carro</p>
       {financiamentos.map((fin) => {
@@ -3108,12 +3105,12 @@ function BarrasHorizontais({
 
 function Graficos({
   month,
-  stats,
+  saidas,
   trabalhos,
   onEditCusto,
 }: {
   month: string;
-  stats: StatsPainel;
+  saidas: Saida[];
   trabalhos: Trabalho[];
   onEditCusto: (custo: Custo) => void;
 }) {
@@ -3123,6 +3120,12 @@ function Graficos({
     setCategoriaAberta(null);
   }, [month]);
 
+  const totais = new Map<string, number>();
+  saidas.forEach((item) => totais.set(item.categoria, (totais.get(item.categoria) || 0) + item.valor));
+  const categorias = Array.from(totais.entries())
+    .map(([nome, valor]) => ({ nome, valor }))
+    .sort((a, b) => b.valor - a.valor);
+
   const nomeDoTrabalho = (id?: string | null) => {
     if (!id) return "";
     const trabalho = trabalhos.find((item) => item.id === id);
@@ -3131,54 +3134,44 @@ function Graficos({
   };
 
   const detalheCategoria = (nome: string) => {
-    const custos = stats.gastosDoMes.filter(
-      (custo) => categoriaDoCusto(custo) === nome && Number(custo.valor || 0) > 0,
-    );
+    const itens = saidas.filter((item) => item.categoria === nome);
     const total =
-      custos.reduce((sum, custo) => sum + Number(custo.valor || 0), 0);
+      itens.reduce((sum, item) => sum + item.valor, 0);
 
     return (
       <div className="mt-1 mb-2 rounded-2xl bg-[#0F1114] border border-[#2A2F36] px-3 py-2 flex flex-col">
         <div className="flex justify-between text-xs text-[#9AA0A8] py-1.5">
           <span>
-            {custos.length}{" "}
-            {custos.length === 1 ? "lançamento" : "lançamentos"}
+            {itens.length}{" "}
+            {itens.length === 1 ? "lançamento" : "lançamentos"}
           </span>
           <span className="tabular-nums">Total {money(total)}</span>
         </div>
-        {custos.map((custo) => {
-          const trabalho = nomeDoTrabalho(custo.trabalho_id);
+        {itens.map((item) => {
+          const trabalho = nomeDoTrabalho(item.trabalho_id);
           return (
             <button
-              key={custo.id}
+              key={item.id}
               type="button"
-              onClick={() => onEditCusto(custo)}
-              className="flex items-start gap-3 py-2.5 text-left border-t border-white/5"
+              disabled={!item.custo}
+              onClick={() => item.custo && onEditCusto(item.custo)}
+              className="flex items-start gap-3 py-2.5 text-left border-t border-white/5 disabled:cursor-default"
             >
               <span className="text-xs text-[#9AA0A8] tabular-nums w-12 shrink-0 pt-0.5">
-                {shortDate(custo.data)}
+                {shortDate(item.data)}
               </span>
               <span className="flex flex-col flex-1 min-w-0">
-                <span className="font-medium text-sm">{custo.nome || "Sem nome"}</span>
-                {trabalho && (
-                  <span className="text-xs text-[#4FB3D9]">{trabalho}</span>
+                <span className="font-medium text-sm">{item.nome}</span>
+                {trabalho && <span className="text-xs text-[#4FB3D9]">{trabalho}</span>}
+                {item.observacoes && (
+                  <span className="text-xs text-[#9AA0A8]">{item.observacoes}</span>
                 )}
-                {custo.observacoes && (
-                  <span className="text-xs text-[#9AA0A8]">{custo.observacoes}</span>
-                )}
-                <span className="text-xs text-[#9AA0A8]">
-                  {nomeFormaPagamento(custo.forma_pagamento)}
-                </span>
+                <span className="text-xs text-[#9AA0A8]">{item.detalhe}</span>
               </span>
-              <span className="tabular-nums font-semibold text-sm">{money(custo.valor)}</span>
+              <span className="tabular-nums font-semibold text-sm">{money(item.valor)}</span>
             </button>
           );
         })}
-        {custos.length === 0 && (
-          <p className="py-2 text-xs text-[#9AA0A8] border-t border-white/5">
-            Aqui entram os freelas pagos do mês.
-          </p>
-        )}
       </div>
     );
   };
@@ -3193,7 +3186,7 @@ function Graficos({
           </span>
         </div>
         <BarrasHorizontais
-          itens={stats.categorias.map((categoria, index) => ({
+          itens={categorias.map((categoria, index) => ({
             nome: categoria.nome,
             valor: categoria.valor,
             cor: CORES_CATEGORIAS[index % CORES_CATEGORIAS.length],
