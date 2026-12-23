@@ -58,6 +58,8 @@ type Custo = {
 
 type Lado = "Empresa" | "Pessoal";
 
+type Aba = "Início" | "Trabalhos" | "Gastos" | "Contas";
+
 type Financiamento = {
   id: string;
   nome: string;
@@ -72,10 +74,8 @@ type Financiamento = {
 type Movimento = {
   id: string;
   data: string;
-  tipo: "retirada" | "entrada" | "saldo" | "pagamento" | "recebimento" | "freela";
+  tipo: "retirada" | "entrada" | "saldo" | "pagamento";
   conta: Lado;
-  fatura?: string | null;
-  quita_fatura?: boolean | null;
   valor: number | null;
   descricao?: string | null;
   created_at?: string;
@@ -88,109 +88,6 @@ function ladoDoCusto(custo: Custo): Lado {
 
 function ladoDoFixo(fixo: CustoFixo): Lado {
   return fixo.tipo === "Empresa" ? "Empresa" : "Pessoal";
-}
-
-const LIMITE_CARTAO_MEI = 4000;
-const DIA_FECHAMENTO_CARTAO = 3;
-
-function horaDe(texto?: string | null) {
-  if (!texto) return 0;
-  const iso = texto.replace(" ", "T");
-  const comFuso = /[zZ]$|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`;
-  const valor = Date.parse(comFuso);
-  return Number.isNaN(valor) ? 0 : valor;
-}
-
-function ehCartaoMei(custo: Custo) {
-  if (custo.forma_pagamento !== "Cartão") return false;
-  if ((custo.observacoes || "").startsWith("Cartão MEI")) return true;
-  return horaDe(custo.created_at) >= Date.parse("2026-12-22T21:30:00Z");
-}
-
-function cicloDoCartao(hoje = new Date()) {
-  const ano = hoje.getFullYear();
-  const mes = hoje.getMonth();
-  const iso = (a: number, m: number) => {
-    const d = new Date(a, m, DIA_FECHAMENTO_CARTAO);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  };
-  if (hoje.getDate() <= DIA_FECHAMENTO_CARTAO) {
-    return { inicio: iso(ano, mes - 1), fim: iso(ano, mes) };
-  }
-  return { inicio: iso(ano, mes), fim: iso(ano, mes + 1) };
-}
-
-// Primeira fatura controlada pelo app. As anteriores já estavam acertadas.
-const PRIMEIRA_FATURA = "2027-01-03";
-
-function fechamentoVizinho(fechamento: string, meses: number) {
-  const [ano, mes] = fechamento.split("-").map(Number);
-  const d = new Date(ano, mes - 1 + meses, DIA_FECHAMENTO_CARTAO);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-// De qual fatura é o pagamento. Sem indicação, pagamento feito até 10 dias
-// depois do fechamento é da fatura que fechou.
-function faturaDoPagamento(movimento: Movimento) {
-  if (movimento.fatura) return movimento.fatura;
-  const [ano, mes, dia] = movimento.data.split("-").map(Number);
-  const ciclo = cicloDoCartao(new Date(ano, mes - 1, dia));
-  const recemFechada = dia > DIA_FECHAMENTO_CARTAO && dia <= DIA_FECHAMENTO_CARTAO + 10;
-  return recemFechada && ciclo.inicio >= PRIMEIRA_FATURA ? ciclo.inicio : ciclo.fim;
-}
-
-function calcularCartaoMei(
-  custos: Custo[],
-  movimentos: Movimento[],
-  fixos: CustoFixo[],
-  hoje = new Date(),
-) {
-  const ciclo = cicloDoCartao(hoje);
-  const somar = (lista: { valor: number | null }[]) =>
-    lista.reduce((sum, item) => sum + Number(item.valor || 0), 0);
-  const comprasDe = (fim: string) => {
-    const inicio = fechamentoVizinho(fim, -1);
-    return custos.filter((custo) => ehCartaoMei(custo) && custo.data > inicio && custo.data <= fim);
-  };
-  const pagamentosDe = (fim: string) =>
-    movimentos.filter(
-      (movimento) =>
-        movimento.tipo === "pagamento" &&
-        /fatura/i.test(movimento.descricao || "") &&
-        faturaDoPagamento(movimento) === fim,
-    );
-  const assinaturas = somar(
-    fixos.filter(
-      (fixo) =>
-        fixo.ativo !== false &&
-        fixo.forma_pagamento === "Cartão" &&
-        (fixo.observacoes || "").startsWith("Cartão MEI"),
-    ),
-  );
-
-  const fechadas: { fechouEm: string; falta: number }[] = [];
-  for (let fim = PRIMEIRA_FATURA; fim < ciclo.fim; fim = fechamentoVizinho(fim, 1)) {
-    const pagamentos = pagamentosDe(fim);
-    if (pagamentos.some((movimento) => movimento.quita_fatura)) continue;
-    const falta = somar(comprasDe(fim)) + assinaturas - somar(pagamentos);
-    if (falta > 0.005) fechadas.push({ fechouEm: fim, falta });
-  }
-
-  const compras = comprasDe(ciclo.fim).sort((a, b) => String(b.data).localeCompare(String(a.data)));
-  const pagamentos = pagamentosDe(ciclo.fim);
-  const totalPago = somar(pagamentos);
-  const fatura = Math.max(0, somar(compras) - totalPago);
-  const totalFechadas = fechadas.reduce((sum, item) => sum + item.falta, 0);
-  return {
-    fechaEm: ciclo.fim,
-    compras,
-    pagamentos,
-    totalPago,
-    assinaturas,
-    fatura,
-    fechadas,
-    limiteLivre: LIMITE_CARTAO_MEI - fatura - totalFechadas - assinaturas,
-  };
 }
 
 type CustoRascunho = {
@@ -721,9 +618,7 @@ async function apiDelete(table: string, id: string) {
 }
 
 export default function FinanceiroJeanNovaes() {
-  const [activeTab, setActiveTab] = useState<
-    "Dashboard" | "Trabalhos" | "Gráficos"
-  >("Dashboard");
+  const [activeTab, setActiveTab] = useState<Aba>("Início");
   const [month, setMonthState] = useState(initialMonthKey());
   const savingRef = useRef(false);
 
@@ -739,8 +634,6 @@ export default function FinanceiroJeanNovaes() {
   const [custos, setCustos] = useState<Custo[]>([]);
   const [fixos, setFixos] = useState<CustoFixo[]>([]);
   const [escolhaAberta, setEscolhaAberta] = useState(false);
-  const [devedoresAberto, setDevedoresAberto] = useState(false);
-  const [fixosAberto, setFixosAberto] = useState(false);
   const [movimentos, setMovimentos] = useState<Movimento[]>([]);
   const [financiamentos, setFinanciamentos] = useState<Financiamento[]>([]);
   const [lado, setLadoState] = useState<Lado>("Empresa");
@@ -754,6 +647,9 @@ export default function FinanceiroJeanNovaes() {
 
   function setLado(novo: Lado) {
     setLadoState(novo);
+    if (novo === "Pessoal") {
+      setActiveTab((atual) => (atual === "Trabalhos" ? "Início" : atual));
+    }
     try {
       localStorage.setItem("financeiro-jean-lado", novo);
     } catch {}
@@ -864,64 +760,20 @@ export default function FinanceiroJeanNovaes() {
     const movimentosDoMes = movimentos.filter(
       (movimento) => getMonthKey(movimento.data) === month,
     );
-    const retiradasDoMes = movimentosDoMes.filter(
-      (movimento) => movimento.tipo === "retirada",
-    );
     const entradasPessoaisDoMes = movimentosDoMes.filter(
       (movimento) => movimento.tipo === "entrada" && movimento.conta === lado,
-    );
-    const totalRetiradas = retiradasDoMes.reduce(
-      (sum, movimento) => sum + Number(movimento.valor || 0),
-      0,
     );
     const totalEntradasExtras = entradasPessoaisDoMes.reduce(
       (sum, movimento) => sum + Number(movimento.valor || 0),
       0,
     );
-    const saldoInformado =
-      [...movimentos]
-        .filter((movimento) => movimento.tipo === "saldo" && movimento.conta === lado)
-        .sort((a, b) =>
-          `${b.data}${b.created_at || ""}`.localeCompare(`${a.data}${a.created_at || ""}`),
-        )[0] || null;
-
-    let saldoCalculado: number | null = null;
-    if (saldoInformado) {
-      const base = saldoInformado;
-      const horaBase = horaDe(base.created_at);
-      const depois = (data: string, criado?: string | null) =>
-        data > base.data || (data === base.data && horaDe(criado) > horaBase);
-      let valor = Number(base.valor || 0);
-      movimentos.forEach((movimento) => {
-        if (movimento.tipo === "saldo" || !depois(movimento.data, movimento.created_at)) return;
-        const quanto = Number(movimento.valor || 0);
-        if (movimento.tipo === "retirada") {
-          valor += lado === "Pessoal" ? quanto : -quanto;
-        } else if (movimento.conta === lado) {
-          // "recebimento" e "freela" são criados sozinhos pelo banco quando um
-          // trabalho é pago (inteiro ou em parte) ou um freela é marcado como pago.
-          const entra = movimento.tipo === "entrada" || movimento.tipo === "recebimento";
-          valor += entra ? quanto : -quanto;
-        }
-      });
-      custos.forEach((custo) => {
-        if (custo.forma_pagamento !== "Débito" && custo.forma_pagamento !== "Pix") return;
-        if ((custo.pago_pela === "Pessoal" ? "Pessoal" : "Empresa") !== lado) return;
-        if (!depois(custo.data, custo.created_at)) return;
-        valor -= Number(custo.valor || 0);
-      });
-      saldoCalculado = valor;
-    }
-
-    const cartaoMei = calcularCartaoMei(custos, movimentos, fixos);
-
     const entrou =
       lado === "Empresa"
         ? trabalhosDoMes.reduce(
             (sum, trabalho) => sum + valorRecebido(trabalho),
             0,
           ) + totalEntradasExtras
-        : totalRetiradas + totalEntradasExtras;
+        : totalEntradasExtras;
 
     const custosLancados = custosDoMes.reduce(
       (sum, custo) => sum + Number(custo.valor || 0),
@@ -979,9 +831,6 @@ export default function FinanceiroJeanNovaes() {
     custosDoMes.forEach((custo) =>
       somar(categoriaDoCusto(custo), Number(custo.valor || 0)),
     );
-    fixosDoMes.forEach((fixo) =>
-      somar(fixo.categoria || "Contas", Number(fixo.valor || 0)),
-    );
     somar("Freelas", freelasPagosNovos + freelasPagosAntigos);
 
     const categorias = Array.from(porCategoria.entries())
@@ -990,12 +839,6 @@ export default function FinanceiroJeanNovaes() {
 
     return {
       lado,
-      retiradasDoMes,
-      entradasPessoaisDoMes,
-      totalRetiradas,
-      saldoInformado,
-      saldoCalculado,
-      cartaoMei,
       fechado,
       entrou,
       saiu,
@@ -1003,6 +846,7 @@ export default function FinanceiroJeanNovaes() {
       quantidadeTrabalhos: trabalhosDoMes.length,
       fixosDoMes,
       totalFixos,
+      freelasPagos: freelasPagosNovos + freelasPagosAntigos,
       fatura,
       categorias,
       comprasCartao: custosDoMes
@@ -1033,7 +877,7 @@ export default function FinanceiroJeanNovaes() {
           .reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0),
       },
     };
-  }, [trabalhosDoMes, custosDoMes, freelas, fixos, month, lado, movimentos, custos, trabalhos]);
+  }, [trabalhosDoMes, custosDoMes, freelas, fixos, month, lado, movimentos]);
 
   const devedores = useMemo(() => {
     return trabalhos
@@ -1473,16 +1317,15 @@ export default function FinanceiroJeanNovaes() {
     });
   }
 
-  const navItems: Array<typeof activeTab> = ["Dashboard", "Trabalhos", "Gráficos"];
-  const navLabels: Record<typeof activeTab, string> = {
-    Dashboard: "Início",
-    Trabalhos: "Trabalhos",
-    Gráficos: "Gráficos",
-  };
-  const navIcons: Record<typeof activeTab, string> = {
-    Dashboard: "⌂",
+  const navItems: Aba[] =
+    lado === "Empresa"
+      ? ["Início", "Trabalhos", "Gastos", "Contas"]
+      : ["Início", "Gastos", "Contas"];
+  const navIcons: Record<Aba, string> = {
+    Início: "⌂",
     Trabalhos: "▣",
-    Gráficos: "◔",
+    Gastos: "↓",
+    Contas: "↻",
   };
 
   if (logado === null) {
@@ -1520,7 +1363,7 @@ export default function FinanceiroJeanNovaes() {
             }`}
           >
             <span className="w-7 text-center text-lg">{navIcons[item]}</span>
-            <span>{navLabels[item]}</span>
+            <span>{item}</span>
           </button>
         ))}
       </aside>
@@ -1532,11 +1375,6 @@ export default function FinanceiroJeanNovaes() {
               <p className="text-cyan-100/50 text-xs uppercase tracking-[0.2em] md:hidden">
                 Jean Novaes Audiovisual
               </p>
-              {activeTab !== "Dashboard" && (
-                <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-white">
-                  {navLabels[activeTab]}
-                </h1>
-              )}
             </div>
             {loading && (
               <span className="text-cyan-100/45 text-sm">Atualizando...</span>
@@ -1549,30 +1387,24 @@ export default function FinanceiroJeanNovaes() {
             </div>
           )}
 
-          {activeTab !== "Trabalhos" && (
-            <SeletorLado lado={lado} setLado={setLado} />
-          )}
+          <SeletorLado lado={lado} setLado={setLado} />
 
-          {activeTab === "Dashboard" && (
-            <PainelBlocos
-              month={month}
-              setMonth={setMonth}
-              stats={stats}
-              trabalhosDoMes={trabalhosDoMes}
-              trabalhoFinalizado={trabalhoFinalizado}
-              devedores={devedores}
-              totalAReceber={totalAReceber}
-              devedoresAberto={devedoresAberto}
-              setDevedoresAberto={setDevedoresAberto}
-              fixosAberto={fixosAberto}
-              setFixosAberto={setFixosAberto}
-              onRecebi={marcarRecebido}
-              onEditTrabalho={abrirEdicaoTrabalho}
-              onEditCusto={abrirEdicaoCusto}
-              saving={saving}
-              financiamentos={financiamentos}
-            />
-          )}
+          <PainelAbas
+            aba={activeTab}
+            month={month}
+            setMonth={setMonth}
+            stats={stats}
+            trabalhos={trabalhos}
+            trabalhosDoMes={trabalhosDoMes}
+            trabalhoFinalizado={trabalhoFinalizado}
+            devedores={devedores}
+            totalAReceber={totalAReceber}
+            onRecebi={marcarRecebido}
+            onEditTrabalho={abrirEdicaoTrabalho}
+            onEditCusto={abrirEdicaoCusto}
+            saving={saving}
+            financiamentos={financiamentos}
+          />
 
           {novoTrabalhoAberto && (
             <Modal
@@ -1601,33 +1433,6 @@ export default function FinanceiroJeanNovaes() {
                 saving={saving}
               />
             </Modal>
-          )}
-
-          {activeTab === "Trabalhos" && (
-            <section className="bg-[#0e151c] rounded-[28px] p-5 md:p-6 border border-white/8 shadow-2xl shadow-black/20 space-y-5">
-              <MonthHeader
-                title="Trabalhos"
-                month={month}
-                setMonth={setMonth}
-                count={`${trabalhosDoMes.length} trabalhos`}
-              />
-
-              <ListaTrabalhos
-                trabalhos={trabalhosDoMes}
-                trabalhoFinalizado={trabalhoFinalizado}
-                onEdit={abrirEdicaoTrabalho}
-              />
-            </section>
-          )}
-
-          {activeTab === "Gráficos" && (
-            <Graficos
-              month={month}
-              setMonth={setMonth}
-              stats={stats}
-              trabalhos={trabalhos}
-              onEditCusto={abrirEdicaoCusto}
-            />
           )}
 
           {trabalhoEditando && (
@@ -1760,7 +1565,7 @@ export default function FinanceiroJeanNovaes() {
             }`}
           >
             <span className="text-lg leading-none">{navIcons[item]}</span>
-            <span className="text-[11px]">{navLabels[item]}</span>
+            <span className="text-[11px]">{item}</span>
           </button>
         ))}
       </nav>
@@ -2823,26 +2628,12 @@ function nomeDoMes(monthKey: string) {
 
 type StatsPainel = {
   lado: Lado;
-  retiradasDoMes: Movimento[];
-  entradasPessoaisDoMes: Movimento[];
-  totalRetiradas: number;
-  saldoInformado: Movimento | null;
-  saldoCalculado: number | null;
-  cartaoMei: {
-    fechaEm: string;
-    compras: Custo[];
-    pagamentos: Movimento[];
-    totalPago: number;
-    assinaturas: number;
-    fatura: number;
-    fechadas: { fechouEm: string; falta: number }[];
-    limiteLivre: number;
-  };
   entrou: number;
   saiu: number;
   sobrou: number;
   fixosDoMes: CustoFixo[];
   totalFixos: number;
+  freelasPagos: number;
   fatura: number;
   categorias: { nome: string; valor: number }[];
   comprasCartao: Custo[];
@@ -2962,10 +2753,24 @@ function SeletorLado({
   );
 }
 
-function PainelBlocos({
+function TotalDaAba({ titulo, valor, detalhe }: { titulo: string; valor: string; detalhe?: string }) {
+  return (
+    <div className="flex items-end justify-between gap-3 px-1 pt-2">
+      <span className="flex flex-col">
+        <span className="font-semibold text-lg">{titulo}</span>
+        {detalhe && <span className="text-xs text-[#9AA0A8]">{detalhe}</span>}
+      </span>
+      <span className="text-2xl font-bold tabular-nums">{valor}</span>
+    </div>
+  );
+}
+
+function PainelAbas({
+  aba,
   month,
   setMonth,
   stats,
+  trabalhos,
   trabalhosDoMes,
   trabalhoFinalizado,
   devedores,
@@ -2974,140 +2779,218 @@ function PainelBlocos({
   onEditTrabalho,
   onEditCusto,
   saving,
-  financiamentos = [],
+  financiamentos,
 }: {
+  aba: Aba;
   month: string;
   setMonth: (month: string) => void;
   stats: StatsPainel;
-  financiamentos?: Financiamento[];
+  trabalhos: Trabalho[];
   trabalhosDoMes: Trabalho[];
   trabalhoFinalizado: (trabalho: Trabalho) => boolean;
   devedores: { trabalho: Trabalho; falta: number }[];
   totalAReceber: number;
-  devedoresAberto?: boolean;
-  setDevedoresAberto?: (value: boolean) => void;
-  fixosAberto?: boolean;
-  setFixosAberto?: (value: boolean) => void;
   onRecebi: (trabalho: Trabalho) => void;
   onEditTrabalho: (trabalho: Trabalho) => void;
   onEditCusto: (custo: Custo) => void;
   saving: boolean;
+  financiamentos: Financiamento[];
 }) {
   const [aberto, setAberto] = useState<string | null>(null);
+  const [verCategorias, setVerCategorias] = useState(false);
   const alternar = (nome: string) => setAberto(aberto === nome ? null : nome);
-  const sobrouNegativo = stats.sobrou < 0;
   const ehEmpresa = stats.lado === "Empresa";
-  const saldo = stats.saldoInformado;
-  const mesMinusculo = nomeDoMes(month).split(" ")[0].toLowerCase();
+  const faltou = stats.sobrou < 0;
   const totalTrabalhos = trabalhosDoMes.reduce(
     (sum, trabalho) => sum + Number(trabalho.valor_cobrado || 0),
     0,
   );
-  const totalGastosLancados = stats.gastosDoMes.reduce(
-    (sum, custo) => sum + Number(custo.valor || 0),
-    0,
-  );
+  const totalGastos =
+    stats.gastosDoMes.reduce((sum, custo) => sum + Number(custo.valor || 0), 0) +
+    stats.freelasPagos;
 
   return (
     <div className="space-y-3 max-w-xl mx-auto md:max-w-3xl">
       <CabecalhoMes month={month} setMonth={setMonth} />
 
-      <div
-        className={`rounded-[22px] p-4 flex flex-col gap-1 border ${
-          ehEmpresa ? "bg-[#16242B] border-[#23404D]" : "bg-[#221C2B] border-[#3D3150]"
-        }`}
-      >
-        <span className={`text-xs ${ehEmpresa ? "text-[#9FC3D3]" : "text-[#CDB8EA]"}`}>
-          {saldo
-            ? ehEmpresa ? "Deveria ter na conta MEI" : "Deveria ter na conta pessoal"
-            : ehEmpresa ? "Saldo na conta MEI" : "Saldo na conta pessoal"}
-        </span>
-        <span className="text-2xl font-bold tabular-nums">
-          {saldo ? money(stats.saldoCalculado ?? saldo.valor) : "—"}
-        </span>
-        <span className={`text-xs ${ehEmpresa ? "text-[#9FC3D3]" : "text-[#CDB8EA]"}`}>
-          {saldo
-            ? `Último saldo que você informou: ${money(saldo.valor)} em ${shortDate(saldo.data)}. Confere com o Nubank?`
-            : "Me fala o saldo da conta pra eu anotar aqui."}
-        </span>
-      </div>
+      {aba === "Início" && ehEmpresa && (
+        <>
+          <div className="bg-[#F2F1EE] text-[#0F1114] rounded-[22px] p-6 flex flex-col gap-1">
+            <span className="text-sm font-medium text-[#4A4F57]">{faltou ? "Faltou" : "Sobrou"}</span>
+            <span className={`text-4xl font-bold tabular-nums ${faltou ? "text-[#B4541A]" : ""}`}>
+              {money(Math.abs(stats.sobrou))}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-[#16242B] border border-[#23404D] rounded-[22px] p-4 flex flex-col gap-1 min-w-0">
+              <span className="text-sm text-[#9FC3D3]">Entrou</span>
+              <span className="text-xl sm:text-2xl font-bold tabular-nums">{money(stats.entrou)}</span>
+            </div>
+            <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[22px] p-4 flex flex-col gap-1 min-w-0">
+              <span className="text-sm text-[#D8B49A]">Saiu</span>
+              <span className="text-xl sm:text-2xl font-bold tabular-nums">{money(stats.saiu)}</span>
+            </div>
+          </div>
+        </>
+      )}
 
-      {ehEmpresa ? (
-      <div className="grid grid-cols-3 gap-2">
-        <div className="bg-[#F2F1EE] text-[#0F1114] rounded-[20px] p-3 flex flex-col gap-1 min-w-0">
-          <span className="text-xs font-medium text-[#4A4F57]">
-            {ehEmpresa
-              ? sobrouNegativo ? "Prejuízo" : "Lucro"
-              : sobrouNegativo ? "Faltou" : "Sobrou"}
-          </span>
-          <span className={`text-base sm:text-xl font-bold tabular-nums truncate ${sobrouNegativo ? "text-[#B4541A]" : ""}`}>
-            {moneyCurto(Math.abs(stats.sobrou))}
-          </span>
-        </div>
-        <div className="bg-[#16242B] border border-[#23404D] rounded-[20px] p-3 flex flex-col gap-1 min-w-0">
-          <span className="text-xs text-[#9FC3D3]">Entrou</span>
-          <span className="text-base sm:text-xl font-bold tabular-nums truncate">{moneyCurto(stats.entrou)}</span>
-        </div>
-        <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[20px] p-3 flex flex-col gap-1 min-w-0">
-          <span className="text-xs text-[#D8B49A]">{ehEmpresa ? "Custos" : "Gastei"}</span>
-          <span className="text-base sm:text-xl font-bold tabular-nums truncate">{moneyCurto(stats.saiu)}</span>
-        </div>
-      </div>
-      ) : (
-        <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[22px] p-4 flex flex-col gap-1">
-          <span className="text-xs text-[#D8B49A]">Gastei em {mesMinusculo}</span>
-          <span className="text-3xl font-bold tabular-nums">{money(stats.saiu)}</span>
-          <span className="text-xs text-[#D8B49A] leading-relaxed">
-            Crédito {money(stats.porForma.credito)} · Débito {money(stats.porForma.debito)} · Pix{" "}
-            {money(stats.porForma.pix)} · Contas fixas {money(stats.porForma.fixosForaCartao)}
-          </span>
+      {aba === "Início" && !ehEmpresa && (
+        <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[22px] p-6 flex flex-col gap-1">
+          <span className="text-sm text-[#D8B49A]">Gastei</span>
+          <span className="text-4xl font-bold tabular-nums">{money(stats.saiu)}</span>
         </div>
       )}
 
-      {ehEmpresa && (
-      <>
+      {aba === "Trabalhos" && (
+        <>
+          <TotalDaAba
+            titulo="Trabalhos"
+            detalhe={`${trabalhosDoMes.length} no mês`}
+            valor={money(totalTrabalhos)}
+          />
       <BlocoAbrir
-        titulo="Cartão do MEI"
-        detalhe={`Fecha dia ${shortDate(stats.cartaoMei.fechaEm)} · limite livre ~${money(stats.cartaoMei.limiteLivre)}`}
-        valor={money(stats.cartaoMei.fatura)}
-        corValor="text-[#C9A6F2]"
-        aberto={aberto === "cartao"}
-        onToggle={() => alternar("cartao")}
+        titulo="Falta receber"
+        detalhe={`${devedores.length} ${devedores.length === 1 ? "cliente" : "clientes"}`}
+        valor={money(totalAReceber)}
+        corValor="text-[#4FB3D9]"
+        aberto={aberto === "devedores"}
+        onToggle={() => alternar("devedores")}
       >
-        {stats.cartaoMei.fechadas.map((item) => (
-          <div key={item.fechouEm} className="flex items-center gap-3 py-2.5 text-sm">
-            <span className="flex-1 text-[#F2994A]">Fatura que fechou em {shortDate(item.fechouEm)}: falta pagar</span>
-            <span className="tabular-nums font-semibold text-[#F2994A]">{money(item.falta)}</span>
+        {devedores.map(({ trabalho, falta }) => (
+          <div key={trabalho.id} className="flex items-center gap-3 py-3">
+            <button
+              onClick={() => onEditTrabalho(trabalho)}
+              className="flex flex-col flex-1 min-w-0 text-left"
+            >
+              <span className="font-semibold truncate">{trabalho.cliente || "Sem cliente"}</span>
+              <span className="text-xs text-[#9AA0A8]">
+                {shortDate(trabalho.data)}
+                {Number(trabalho.valor_recebido || 0) > 0
+                  ? ` · pagou ${money(trabalho.valor_recebido)} de ${money(trabalho.valor_cobrado)}`
+                  : trabalho.entregue
+                    ? " · entregue"
+                    : " · não entregue"}
+              </span>
+            </button>
+            <span className="font-semibold tabular-nums">{money(falta)}</span>
+            <button
+              disabled={saving}
+              onClick={() => onRecebi(trabalho)}
+              className="h-9 px-3 rounded-full border border-[#4FB3D9] text-[#4FB3D9] text-[13px] font-semibold disabled:opacity-50"
+            >
+              Recebi
+            </button>
           </div>
         ))}
-        {stats.cartaoMei.compras.map((custo) => (
+        {devedores.length === 0 && (
+          <p className="py-3 text-sm text-[#9AA0A8]">Ninguém te deve nada.</p>
+        )}
+      </BlocoAbrir>
+
+
+          <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] px-4 py-1 flex flex-col divide-y divide-[#22262C]">
+        {trabalhosDoMes.map((trabalho) => (
+          <button
+            key={trabalho.id}
+            onClick={() => onEditTrabalho(trabalho)}
+            className={`flex items-center gap-3 py-3 text-left ${trabalhoFinalizado(trabalho) ? "opacity-50" : ""}`}
+          >
+            <span className="flex flex-col flex-1 min-w-0">
+              <span className="font-semibold truncate">{trabalho.cliente || "Sem cliente"}</span>
+              <span className="text-xs text-[#9AA0A8] truncate">
+                {shortDateRange(trabalho.data, trabalho.data_fim)} · {trabalho.tipo_trabalho || "Trabalho"}
+              </span>
+              <span className="flex gap-1.5 mt-1">
+                <span className={`text-[11px] px-2 py-0.5 rounded-full ${trabalho.entregue ? "bg-[#23404D] text-[#9FC3D3]" : "bg-[#22262C] text-[#9AA0A8]"}`}>
+                  {trabalho.entregue ? "Entregue" : "Não entregue"}
+                </span>
+                <span className={`text-[11px] px-2 py-0.5 rounded-full ${trabalho.recebido ? "bg-[#23404D] text-[#9FC3D3]" : "bg-[#22262C] text-[#9AA0A8]"}`}>
+                  {trabalho.recebido
+                    ? "Recebido"
+                    : Number(trabalho.valor_recebido || 0) > 0
+                      ? "Recebido em parte"
+                      : "A receber"}
+                </span>
+              </span>
+            </span>
+            <span className="font-semibold tabular-nums">{money(trabalho.valor_cobrado)}</span>
+          </button>
+        ))}
+        {trabalhosDoMes.length === 0 && (
+          <p className="py-3 text-sm text-[#9AA0A8]">Nenhum trabalho neste mês.</p>
+        )}
+          </div>
+        </>
+      )}
+
+      {aba === "Gastos" && (
+        <>
+          <TotalDaAba titulo="Gastos" valor={money(totalGastos)} />
+          <div role="group" aria-label="Como ver os gastos" className="grid grid-cols-2 bg-[#181B20] border border-[#2A2F36] rounded-2xl p-1">
+            {[
+              { nome: "Lista", ativo: !verCategorias, abrir: false },
+              { nome: "Pra onde foi", ativo: verCategorias, abrir: true },
+            ].map((opcao) => (
+              <button
+                key={opcao.nome}
+                onClick={() => setVerCategorias(opcao.abrir)}
+                aria-pressed={opcao.ativo}
+                className={`h-10 rounded-xl text-sm font-semibold ${opcao.ativo ? "bg-[#2A2F36] text-white" : "text-[#9AA0A8]"}`}
+              >
+                {opcao.nome}
+              </button>
+            ))}
+          </div>
+          {verCategorias ? (
+            <Graficos month={month} stats={stats} trabalhos={trabalhos} onEditCusto={onEditCusto} />
+          ) : (
+            <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] px-4 py-1 flex flex-col divide-y divide-[#22262C]">
+              {stats.freelasPagos > 0 && (
+                <div className="flex items-center gap-3 py-2.5">
+                  <span className="font-medium flex-1">Freelas pagos</span>
+                  <span className="tabular-nums font-semibold">{money(stats.freelasPagos)}</span>
+                </div>
+              )}
+        {stats.gastosDoMes.map((custo) => (
           <button
             key={custo.id}
             onClick={() => onEditCusto(custo)}
             className="flex items-center gap-3 py-2.5 text-left"
           >
-            <span className="text-xs text-[#9AA0A8] tabular-nums w-12 shrink-0">{shortDate(custo.data)}</span>
-            <span className="flex-1 min-w-0 truncate">{custo.nome || "Compra"}</span>
+            <span className="flex flex-col flex-1 min-w-0">
+              <span className="font-medium truncate">{custo.nome}</span>
+              <span className="text-xs text-[#9AA0A8] truncate">
+                {shortDate(custo.data)} · {categoriaDoCusto(custo)} · {nomeFormaPagamento(custo.forma_pagamento)}
+              </span>
+            </span>
             <span className="tabular-nums font-semibold">{money(custo.valor)}</span>
           </button>
         ))}
-        {stats.cartaoMei.totalPago > 0 && (
-          <div className="flex items-center gap-3 py-2.5 text-sm">
-            <span className="flex-1 text-[#7FD1AE]">Já pago desta fatura</span>
-            <span className="tabular-nums text-[#7FD1AE]">− {money(stats.cartaoMei.totalPago)}</span>
-          </div>
-        )}
-        {stats.cartaoMei.assinaturas > 0 && (
-          <div className="flex items-center gap-3 py-2.5 text-sm">
-            <span className="flex-1 text-[#9AA0A8]">Assinaturas que ainda vão cair (Claude, Adobe…)</span>
-            <span className="tabular-nums text-[#9AA0A8]">{money(stats.cartaoMei.assinaturas)}</span>
-          </div>
-        )}
-        {stats.cartaoMei.compras.length === 0 && (
-          <p className="py-3 text-sm text-[#9AA0A8]">Nenhuma compra no cartão do MEI nesta fatura.</p>
-        )}
-      </BlocoAbrir>
+              {totalGastos === 0 && (
+                <p className="py-3 text-sm text-[#9AA0A8]">Nenhum gasto neste mês.</p>
+              )}
+            </div>
+          )}
+        </>
+      )}
 
+      {aba === "Contas" && (
+        <>
+          <TotalDaAba titulo="Contas" detalhe="O que se repete todo mês" valor={money(stats.totalFixos)} />
+          <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] px-4 py-1 flex flex-col divide-y divide-[#22262C]">
+            {stats.fixosDoMes.map((fixo) => (
+              <div key={fixo.id} className="flex items-center gap-3 py-3">
+                <span className="font-medium flex-1">{fixo.nome}</span>
+                <span className="tabular-nums font-semibold">{money(fixo.valor)}</span>
+              </div>
+            ))}
+            {stats.fixosDoMes.length === 0 && (
+              <p className="py-3 text-sm text-[#9AA0A8]">Nenhuma conta neste mês.</p>
+            )}
+          </div>
+          {ehEmpresa && (
+            <>
+              <p className="px-1 pt-2 text-xs text-[#9AA0A8]">Quanto falta do carro</p>
       {financiamentos.map((fin) => {
         const pagas = fin.pagas_em_dia + fin.adiantadas;
         const faltam = Math.max(0, fin.total_parcelas - pagas);
@@ -3160,180 +3043,9 @@ function PainelBlocos({
         );
       })}
 
-      <BlocoAbrir
-        titulo="Retiradas pra você"
-        detalhe="Dinheiro que passou da empresa pro pessoal"
-        valor={money(stats.totalRetiradas)}
-        corValor="text-[#C9A6F2]"
-        aberto={aberto === "retiradas"}
-        onToggle={() => alternar("retiradas")}
-      >
-        {stats.retiradasDoMes.map((movimento) => (
-          <div key={movimento.id} className="flex items-center gap-3 py-2.5">
-            <span className="flex flex-col flex-1 min-w-0">
-              <span className="font-medium truncate">{movimento.descricao || "Retirada"}</span>
-              <span className="text-xs text-[#9AA0A8]">{shortDate(movimento.data)}</span>
-            </span>
-            <span className="tabular-nums font-semibold">{money(movimento.valor)}</span>
-          </div>
-        ))}
-        {stats.retiradasDoMes.length === 0 && (
-          <p className="py-3 text-sm text-[#9AA0A8]">Nenhuma retirada neste mês.</p>
-        )}
-      </BlocoAbrir>
-
-      <BlocoAbrir
-        titulo="Quem me deve"
-        detalhe={`${devedores.length} ${devedores.length === 1 ? "cliente" : "clientes"}`}
-        valor={money(totalAReceber)}
-        corValor="text-[#4FB3D9]"
-        aberto={aberto === "devedores"}
-        onToggle={() => alternar("devedores")}
-      >
-        {devedores.map(({ trabalho, falta }) => (
-          <div key={trabalho.id} className="flex items-center gap-3 py-3">
-            <button
-              onClick={() => onEditTrabalho(trabalho)}
-              className="flex flex-col flex-1 min-w-0 text-left"
-            >
-              <span className="font-semibold truncate">{trabalho.cliente || "Sem cliente"}</span>
-              <span className="text-xs text-[#9AA0A8]">
-                {shortDate(trabalho.data)}
-                {Number(trabalho.valor_recebido || 0) > 0
-                  ? ` · pagou ${money(trabalho.valor_recebido)} de ${money(trabalho.valor_cobrado)}`
-                  : trabalho.entregue
-                    ? " · entregue"
-                    : " · não entregue"}
-              </span>
-            </button>
-            <span className="font-semibold tabular-nums">{money(falta)}</span>
-            <button
-              disabled={saving}
-              onClick={() => onRecebi(trabalho)}
-              className="h-9 px-3 rounded-full border border-[#4FB3D9] text-[#4FB3D9] text-[13px] font-semibold disabled:opacity-50"
-            >
-              Recebi
-            </button>
-          </div>
-        ))}
-        {devedores.length === 0 && (
-          <p className="py-3 text-sm text-[#9AA0A8]">Ninguém te deve nada.</p>
-        )}
-      </BlocoAbrir>
-
-      <BlocoAbrir
-        titulo={`Trabalhos de ${mesMinusculo}`}
-        detalhe={`${trabalhosDoMes.length} ${trabalhosDoMes.length === 1 ? "trabalho" : "trabalhos"}`}
-        valor={money(totalTrabalhos)}
-        aberto={aberto === "trabalhos"}
-        onToggle={() => alternar("trabalhos")}
-      >
-        {trabalhosDoMes.map((trabalho) => (
-          <button
-            key={trabalho.id}
-            onClick={() => onEditTrabalho(trabalho)}
-            className={`flex items-center gap-3 py-3 text-left ${trabalhoFinalizado(trabalho) ? "opacity-50" : ""}`}
-          >
-            <span className="flex flex-col flex-1 min-w-0">
-              <span className="font-semibold truncate">{trabalho.cliente || "Sem cliente"}</span>
-              <span className="text-xs text-[#9AA0A8] truncate">
-                {shortDateRange(trabalho.data, trabalho.data_fim)} · {trabalho.tipo_trabalho || "Trabalho"}
-              </span>
-              <span className="flex gap-1.5 mt-1">
-                <span className={`text-[11px] px-2 py-0.5 rounded-full ${trabalho.entregue ? "bg-[#23404D] text-[#9FC3D3]" : "bg-[#22262C] text-[#9AA0A8]"}`}>
-                  {trabalho.entregue ? "Entregue" : "Não entregue"}
-                </span>
-                <span className={`text-[11px] px-2 py-0.5 rounded-full ${trabalho.recebido ? "bg-[#23404D] text-[#9FC3D3]" : "bg-[#22262C] text-[#9AA0A8]"}`}>
-                  {trabalho.recebido
-                    ? "Recebido"
-                    : Number(trabalho.valor_recebido || 0) > 0
-                      ? "Recebido em parte"
-                      : "A receber"}
-                </span>
-              </span>
-            </span>
-            <span className="font-semibold tabular-nums">{money(trabalho.valor_cobrado)}</span>
-          </button>
-        ))}
-        {trabalhosDoMes.length === 0 && (
-          <p className="py-3 text-sm text-[#9AA0A8]">Nenhum trabalho neste mês.</p>
-        )}
-      </BlocoAbrir>
-      </>
-      )}
-
-      {ehEmpresa ? (
-      <>
-      <BlocoAbrir
-        titulo={`Gastos de ${mesMinusculo}`}
-        detalhe={`Crédito ${money(stats.porForma.credito)} · Débito ${money(stats.porForma.debito)} · Pix ${money(stats.porForma.pix)}`}
-        valor={money(totalGastosLancados + stats.assinaturasCartao.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0))}
-        corValor="text-[#F2994A]"
-        aberto={aberto === "gastos"}
-        onToggle={() => alternar("gastos")}
-      >
-        {stats.gastosDoMes.map((custo) => (
-          <button
-            key={custo.id}
-            onClick={() => onEditCusto(custo)}
-            className="flex items-center gap-3 py-2.5 text-left"
-          >
-            <span className="flex flex-col flex-1 min-w-0">
-              <span className="font-medium truncate">{custo.nome}</span>
-              <span className="text-xs text-[#9AA0A8] truncate">
-                {shortDate(custo.data)} · {categoriaDoCusto(custo)} · {nomeFormaPagamento(custo.forma_pagamento)}
-              </span>
-            </span>
-            <span className="tabular-nums font-semibold">{money(custo.valor)}</span>
-          </button>
-        ))}
-        {stats.assinaturasCartao.length > 0 && (
-          <div className="flex items-center gap-3 py-2.5">
-            <span className="flex flex-col flex-1 min-w-0">
-              <span className="font-medium">Assinaturas</span>
-              <span className="text-xs text-[#9AA0A8] truncate">
-                {stats.assinaturasCartao.map((fixo) => fixo.nome).join(", ")} · Crédito
-              </span>
-            </span>
-            <span className="tabular-nums font-semibold">
-              {money(stats.assinaturasCartao.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0))}
-            </span>
-          </div>
-        )}
-        {stats.gastosDoMes.length === 0 && stats.assinaturasCartao.length === 0 && (
-          <p className="py-3 text-sm text-[#9AA0A8]">Nenhum gasto neste mês.</p>
-        )}
-      </BlocoAbrir>
-
-      <BlocoAbrir
-        titulo="Contas fixas"
-        detalhe="Carro, contas e impostos fora do cartão"
-        valor={money(stats.porForma.fixosForaCartao)}
-        aberto={aberto === "fixos"}
-        onToggle={() => alternar("fixos")}
-      >
-        {stats.fixosDoMes
-          .filter((fixo) => fixo.forma_pagamento !== "Cartão")
-          .map((fixo) => (
-            <div key={fixo.id} className="flex items-center gap-3 py-2.5">
-              <span className="flex flex-col flex-1">
-                <span className="font-medium">{fixo.nome}</span>
-                <span className="text-xs text-[#9AA0A8]">{fixo.categoria || "Contas"} · {fixo.tipo}</span>
-              </span>
-              <span className="tabular-nums font-semibold">{money(fixo.valor)}</span>
-            </div>
-          ))}
-      </BlocoAbrir>
-      </>
-      ) : (
-        <Graficos
-          month={month}
-          setMonth={setMonth}
-          stats={stats}
-          trabalhos={[]}
-          onEditCusto={onEditCusto}
-          soCategorias
-        />
+            </>
+          )}
+        </>
       )}
     </div>
   );
@@ -3399,18 +3111,14 @@ function BarrasHorizontais({
 
 function Graficos({
   month,
-  setMonth,
   stats,
   trabalhos,
   onEditCusto,
-  soCategorias = false,
 }: {
   month: string;
-  setMonth: (month: string) => void;
   stats: StatsPainel;
   trabalhos: Trabalho[];
   onEditCusto: (custo: Custo) => void;
-  soCategorias?: boolean;
 }) {
   const [categoriaAberta, setCategoriaAberta] = useState<string | null>(null);
 
@@ -3429,19 +3137,15 @@ function Graficos({
     const custos = stats.gastosDoMes.filter(
       (custo) => categoriaDoCusto(custo) === nome && Number(custo.valor || 0) > 0,
     );
-    const fixos = stats.fixosDoMes.filter(
-      (fixo) => (fixo.categoria || "Contas") === nome && Number(fixo.valor || 0) > 0,
-    );
     const total =
-      custos.reduce((sum, custo) => sum + Number(custo.valor || 0), 0) +
-      fixos.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0);
+      custos.reduce((sum, custo) => sum + Number(custo.valor || 0), 0);
 
     return (
       <div className="mt-1 mb-2 rounded-2xl bg-[#0F1114] border border-[#2A2F36] px-3 py-2 flex flex-col">
         <div className="flex justify-between text-xs text-[#9AA0A8] py-1.5">
           <span>
-            {custos.length + fixos.length}{" "}
-            {custos.length + fixos.length === 1 ? "lançamento" : "lançamentos"}
+            {custos.length}{" "}
+            {custos.length === 1 ? "lançamento" : "lançamentos"}
           </span>
           <span className="tabular-nums">Total {money(total)}</span>
         </div>
@@ -3473,22 +3177,7 @@ function Graficos({
             </button>
           );
         })}
-        {fixos.map((fixo) => (
-          <div
-            key={fixo.id}
-            className="flex items-start gap-3 py-2.5 border-t border-white/5"
-          >
-            <span className="text-xs text-[#9AA0A8] w-12 shrink-0 pt-0.5">Fixo</span>
-            <span className="flex flex-col flex-1 min-w-0">
-              <span className="font-medium text-sm">{fixo.nome}</span>
-              <span className="text-xs text-[#9AA0A8]">
-                Conta fixa · {fixo.forma_pagamento === "Cartão" ? "Crédito" : "Fora do cartão"}
-              </span>
-            </span>
-            <span className="tabular-nums font-semibold text-sm">{money(fixo.valor)}</span>
-          </div>
-        ))}
-        {custos.length + fixos.length === 0 && (
+        {custos.length === 0 && (
           <p className="py-2 text-xs text-[#9AA0A8] border-t border-white/5">
             Aqui entram os freelas pagos do mês.
           </p>
@@ -3499,11 +3188,9 @@ function Graficos({
 
   return (
     <div className="space-y-3 max-w-xl mx-auto md:max-w-3xl">
-      {!soCategorias && <CabecalhoMes month={month} setMonth={setMonth} />}
-
       <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-4">
         <div className="flex flex-col gap-0.5">
-          <span className="font-semibold">{soCategorias ? "Pra onde foi" : "Pra onde foi o dinheiro"}</span>
+          <span className="font-semibold">Pra onde foi</span>
           <span className="text-xs text-[#9AA0A8]">
             Toque numa categoria pra ver cada gasto
           </span>
@@ -3522,19 +3209,6 @@ function Graficos({
         />
       </div>
 
-      {!soCategorias && (
-      <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] p-4 flex flex-col gap-4">
-        <span className="font-semibold">Como eu paguei</span>
-        <BarrasHorizontais
-          itens={[
-            { nome: "Crédito", valor: stats.porForma.credito, cor: "#C9A6F2" },
-            { nome: "Débito", valor: stats.porForma.debito, cor: "#4FB3D9" },
-            { nome: "Pix", valor: stats.porForma.pix, cor: "#7FD1AE" },
-            { nome: "Contas fixas (boleto/débito automático)", valor: stats.porForma.fixosForaCartao, cor: "#9AA0A8" },
-          ]}
-        />
-      </div>
-      )}
     </div>
   );
 }
