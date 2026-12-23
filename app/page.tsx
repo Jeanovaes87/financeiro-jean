@@ -72,8 +72,10 @@ type Financiamento = {
 type Movimento = {
   id: string;
   data: string;
-  tipo: "retirada" | "entrada" | "saldo" | "pagamento";
+  tipo: "retirada" | "entrada" | "saldo" | "pagamento" | "recebimento" | "freela";
   conta: Lado;
+  fatura?: string | null;
+  quita_fatura?: boolean | null;
   valor: number | null;
   descricao?: string | null;
   created_at?: string;
@@ -105,8 +107,7 @@ function ehCartaoMei(custo: Custo) {
   return horaDe(custo.created_at) >= Date.parse("2026-12-22T21:30:00Z");
 }
 
-function cicloDoCartao() {
-  const hoje = new Date();
+function cicloDoCartao(hoje = new Date()) {
   const ano = hoje.getFullYear();
   const mes = hoje.getMonth();
   const iso = (a: number, m: number) => {
@@ -117,6 +118,79 @@ function cicloDoCartao() {
     return { inicio: iso(ano, mes - 1), fim: iso(ano, mes) };
   }
   return { inicio: iso(ano, mes), fim: iso(ano, mes + 1) };
+}
+
+// Primeira fatura controlada pelo app. As anteriores já estavam acertadas.
+const PRIMEIRA_FATURA = "2027-01-03";
+
+function fechamentoVizinho(fechamento: string, meses: number) {
+  const [ano, mes] = fechamento.split("-").map(Number);
+  const d = new Date(ano, mes - 1 + meses, DIA_FECHAMENTO_CARTAO);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// De qual fatura é o pagamento. Sem indicação, pagamento feito até 10 dias
+// depois do fechamento é da fatura que fechou.
+function faturaDoPagamento(movimento: Movimento) {
+  if (movimento.fatura) return movimento.fatura;
+  const [ano, mes, dia] = movimento.data.split("-").map(Number);
+  const ciclo = cicloDoCartao(new Date(ano, mes - 1, dia));
+  const recemFechada = dia > DIA_FECHAMENTO_CARTAO && dia <= DIA_FECHAMENTO_CARTAO + 10;
+  return recemFechada && ciclo.inicio >= PRIMEIRA_FATURA ? ciclo.inicio : ciclo.fim;
+}
+
+function calcularCartaoMei(
+  custos: Custo[],
+  movimentos: Movimento[],
+  fixos: CustoFixo[],
+  hoje = new Date(),
+) {
+  const ciclo = cicloDoCartao(hoje);
+  const somar = (lista: { valor: number | null }[]) =>
+    lista.reduce((sum, item) => sum + Number(item.valor || 0), 0);
+  const comprasDe = (fim: string) => {
+    const inicio = fechamentoVizinho(fim, -1);
+    return custos.filter((custo) => ehCartaoMei(custo) && custo.data > inicio && custo.data <= fim);
+  };
+  const pagamentosDe = (fim: string) =>
+    movimentos.filter(
+      (movimento) =>
+        movimento.tipo === "pagamento" &&
+        /fatura/i.test(movimento.descricao || "") &&
+        faturaDoPagamento(movimento) === fim,
+    );
+  const assinaturas = somar(
+    fixos.filter(
+      (fixo) =>
+        fixo.ativo !== false &&
+        fixo.forma_pagamento === "Cartão" &&
+        (fixo.observacoes || "").startsWith("Cartão MEI"),
+    ),
+  );
+
+  const fechadas: { fechouEm: string; falta: number }[] = [];
+  for (let fim = PRIMEIRA_FATURA; fim < ciclo.fim; fim = fechamentoVizinho(fim, 1)) {
+    const pagamentos = pagamentosDe(fim);
+    if (pagamentos.some((movimento) => movimento.quita_fatura)) continue;
+    const falta = somar(comprasDe(fim)) + assinaturas - somar(pagamentos);
+    if (falta > 0.005) fechadas.push({ fechouEm: fim, falta });
+  }
+
+  const compras = comprasDe(ciclo.fim).sort((a, b) => String(b.data).localeCompare(String(a.data)));
+  const pagamentos = pagamentosDe(ciclo.fim);
+  const totalPago = somar(pagamentos);
+  const fatura = Math.max(0, somar(compras) - totalPago);
+  const totalFechadas = fechadas.reduce((sum, item) => sum + item.falta, 0);
+  return {
+    fechaEm: ciclo.fim,
+    compras,
+    pagamentos,
+    totalPago,
+    assinaturas,
+    fatura,
+    fechadas,
+    limiteLivre: LIMITE_CARTAO_MEI - fatura - totalFechadas - assinaturas,
+  };
 }
 
 type CustoRascunho = {
@@ -818,20 +892,16 @@ export default function FinanceiroJeanNovaes() {
       const depois = (data: string, criado?: string | null) =>
         data > base.data || (data === base.data && horaDe(criado) > horaBase);
       let valor = Number(base.valor || 0);
-      if (lado === "Empresa") {
-        trabalhos.forEach((trabalho) => {
-          if (trabalho.recebido && trabalho.recebido_em && trabalho.recebido_em > base.data) {
-            valor += valorRecebido(trabalho);
-          }
-        });
-      }
       movimentos.forEach((movimento) => {
         if (movimento.tipo === "saldo" || !depois(movimento.data, movimento.created_at)) return;
         const quanto = Number(movimento.valor || 0);
         if (movimento.tipo === "retirada") {
           valor += lado === "Pessoal" ? quanto : -quanto;
         } else if (movimento.conta === lado) {
-          valor += movimento.tipo === "entrada" ? quanto : -quanto;
+          // "recebimento" e "freela" são criados sozinhos pelo banco quando um
+          // trabalho é pago (inteiro ou em parte) ou um freela é marcado como pago.
+          const entra = movimento.tipo === "entrada" || movimento.tipo === "recebimento";
+          valor += entra ? quanto : -quanto;
         }
       });
       custos.forEach((custo) => {
@@ -843,35 +913,7 @@ export default function FinanceiroJeanNovaes() {
       saldoCalculado = valor;
     }
 
-    const ciclo = cicloDoCartao();
-    const comprasCartaoMei = custos
-      .filter((custo) => ehCartaoMei(custo) && custo.data > ciclo.inicio && custo.data <= ciclo.fim)
-      .sort((a, b) => String(b.data).localeCompare(String(a.data)));
-    const pagamentosFatura = movimentos.filter(
-      (movimento) =>
-        movimento.tipo === "pagamento" &&
-        /fatura/i.test(movimento.descricao || "") &&
-        movimento.data > ciclo.inicio,
-    );
-    const assinaturasCartaoMei = fixos.filter(
-      (fixo) =>
-        fixo.ativo !== false &&
-        fixo.forma_pagamento === "Cartão" &&
-        (fixo.observacoes || "").startsWith("Cartão MEI"),
-    );
-    const totalComprasMei = comprasCartaoMei.reduce((sum, custo) => sum + Number(custo.valor || 0), 0);
-    const totalPagoFatura = pagamentosFatura.reduce((sum, movimento) => sum + Number(movimento.valor || 0), 0);
-    const totalAssinaturasMei = assinaturasCartaoMei.reduce((sum, fixo) => sum + Number(fixo.valor || 0), 0);
-    const faturaAtual = Math.max(0, totalComprasMei - totalPagoFatura);
-    const cartaoMei = {
-      fechaEm: ciclo.fim,
-      compras: comprasCartaoMei,
-      pagamentos: pagamentosFatura,
-      totalPago: totalPagoFatura,
-      assinaturas: totalAssinaturasMei,
-      fatura: faturaAtual,
-      limiteLivre: LIMITE_CARTAO_MEI - faturaAtual - totalAssinaturasMei,
-    };
+    const cartaoMei = calcularCartaoMei(custos, movimentos, fixos);
 
     const entrou =
       lado === "Empresa"
@@ -2793,6 +2835,7 @@ type StatsPainel = {
     totalPago: number;
     assinaturas: number;
     fatura: number;
+    fechadas: { fechouEm: string; falta: number }[];
     limiteLivre: number;
   };
   entrou: number;
@@ -3031,6 +3074,12 @@ function PainelBlocos({
         aberto={aberto === "cartao"}
         onToggle={() => alternar("cartao")}
       >
+        {stats.cartaoMei.fechadas.map((item) => (
+          <div key={item.fechouEm} className="flex items-center gap-3 py-2.5 text-sm">
+            <span className="flex-1 text-[#F2994A]">Fatura que fechou em {shortDate(item.fechouEm)}: falta pagar</span>
+            <span className="tabular-nums font-semibold text-[#F2994A]">{money(item.falta)}</span>
+          </div>
+        ))}
         {stats.cartaoMei.compras.map((custo) => (
           <button
             key={custo.id}
