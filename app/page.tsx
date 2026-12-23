@@ -2831,31 +2831,11 @@ function PainelAbas({
               <span className="text-xl sm:text-2xl font-bold tabular-nums">{money(stats.saiu)}</span>
             </div>
           </div>
-        </>
-      )}
-
-      {aba === "Início" && !ehEmpresa && (
-        <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[22px] p-6 flex flex-col gap-1">
-          <span className="text-sm text-[#D8B49A]">Gastei</span>
-          <span className="text-4xl font-bold tabular-nums">{money(stats.saiu)}</span>
-        </div>
-      )}
-
-      {aba === "Trabalhos" && (
-        <>
-          <TotalDaAba
-            titulo="Trabalhos"
-            detalhe={`${trabalhosDoMes.length} no mês`}
-            valor={money(totalTrabalhos)}
-          />
-      <BlocoAbrir
-        titulo="Falta receber"
-        detalhe={`${devedores.length} ${devedores.length === 1 ? "cliente" : "clientes"}`}
-        valor={money(totalAReceber)}
-        corValor="text-[#4FB3D9]"
-        aberto={aberto === "devedores"}
-        onToggle={() => alternar("devedores")}
-      >
+          <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] px-4 py-1 flex flex-col divide-y divide-[#22262C]">
+            <div className="flex items-center justify-between gap-3 py-3">
+              <span className="font-semibold">Quem me deve</span>
+              <span className="text-lg font-bold tabular-nums text-[#4FB3D9]">{money(totalAReceber)}</span>
+            </div>
         {devedores.map(({ trabalho, falta }) => (
           <div key={trabalho.id} className="flex items-center gap-3 py-3">
             <button
@@ -2885,7 +2865,24 @@ function PainelAbas({
         {devedores.length === 0 && (
           <p className="py-3 text-sm text-[#9AA0A8]">Ninguém te deve nada.</p>
         )}
-      </BlocoAbrir>
+          </div>
+        </>
+      )}
+
+      {aba === "Início" && !ehEmpresa && (
+        <div className="bg-[#2A1E16] border border-[#4A3324] rounded-[22px] p-6 flex flex-col gap-1">
+          <span className="text-sm text-[#D8B49A]">Gastei</span>
+          <span className="text-4xl font-bold tabular-nums">{money(stats.saiu)}</span>
+        </div>
+      )}
+
+      {aba === "Trabalhos" && (
+        <>
+          <TotalDaAba
+            titulo="Trabalhos"
+            detalhe={`${trabalhosDoMes.length} no mês`}
+            valor={money(totalTrabalhos)}
+          />
 
 
           <div className="bg-[#181B20] border border-[#2A2F36] rounded-[22px] px-4 py-1 flex flex-col divide-y divide-[#22262C]">
